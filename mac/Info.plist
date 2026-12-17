@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Typefly Desk</string>
+	<key>CFBundleExecutable</key>
+	<string>TypeflyGuide</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.tank.Typefly.Guide</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Typefly Desk</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.15.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.tank.Typefly.Guide</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>typefly-guide</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>45</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.4</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Typefly Desk reads files here when you put them into the guide or name them in your question, so a task can use their content (what it reads goes to your AI service for the task). It also reads this folder when you press Run on a command it suggested.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Typefly Desk keeps your saved recipes and the files a task makes in the "Typefly 做法" and "Typefly 成果" folders here. It reads other files here only when you put them into the guide, name them in your question, or press Run on a command it suggested; what it reads goes to your AI service for the task.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>After a task that downloads something, Typefly Desk copies the new files into the task's output folder (the originals stay here). It reads other files here only when you put them into the guide, name them in your question, or press Run on a command it suggested; what it reads goes to your AI service for the task.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Typefly Desk listens while you talk to it. With the wake word switched on, it also listens for its name. Speech is turned into text on this Mac and is not uploaded or saved.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+</dict>
+</plist>

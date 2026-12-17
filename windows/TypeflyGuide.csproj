@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Typefly Desk（Windows）：单独安装（安装 Typefly Desk.cmd），不要管理员权限，不用装输入法。
+       exe、文件夹、注册表里还叫 TypeflyGuide / Guide：旧版能原地升级，输入法也找得到它。
+       在 Mac 上用 EnableWindowsTargeting 编译，发布成一个独立 exe（Windows 上不用装 .NET）。
+       UI Automation 用 Windows 自己的 COM 接口（Interop.UIAutomationClient），认字用 Windows.Media.Ocr。 -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TypeflyGuide</AssemblyName>
+    <RootNamespace>TypeflyGuide</RootNamespace>
+    <ApplicationIcon>Typefly.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <Version>0.8.0</Version>
+    <Product>Typefly Desk</Product>
+    <AssemblyTitle>Typefly Desk</AssemblyTitle>
+    <Company>Typefly</Company>
+    <Description>Typefly Desk</Description>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Typefly.ico" LogicalName="Typefly.ico" />
+    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Typefly 屏幕向导 · 浏览器扩展（试用）",
+  "description": "让 Typefly 屏幕向导在网页里读、点、填（不动鼠标）。只和这台电脑上的向导通信（127.0.0.1），不连任何外面的服务器。",
+  "version": "0.1.1",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1TY3IZq4vEDJPhyDfgParAArWZ4ioreobqOJnow+pShZ/GtXEISFIAFJiUnIC10/P1avD/8kLsdavwY3LL0NGnaBmTpqbm4qupOi83VZRdeubByVqH9HR7wLAbEiI2sPGIcqvN5EhTwwdM9qPHIn3RTdnIbKs6RD9BpmsxiJGeUk6eGWfCG+LxJTQrr/cE6gNAkgvClsq2gZh7MT/5sPevK6diSg7+BX4id6R7oMR5En/Q+RmmT7YfioWGkKEmwk569TW/6opfOlx+v83MySAoqN+c3cyesAsgGQ+JdqsS0Ah4BA1MgJ0hC75IgSH7qsPktTi9JP5IpSTcTLxGQRbwIDAQAB",
+  "permissions": ["tabs", "scripting", "webNavigation", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "sw.js" },
+  "action": { "default_title": "Typefly 屏幕向导：还没连上" }
+}
