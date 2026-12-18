@@ -451,8 +451,18 @@ struct DeskSettingsView: View {
             }
             if m.mcpOn {
                 Section {
-                    LabeledContent("Claude Code") { copy("claude mcp add typefly-desk -- \"\(m.mcpCommand)\" --mcp") }
-                    LabeledContent("Claude Desktop、Gemini CLI") { copy(m.mcpJSON) }
+                    let cmd = "\"" + m.mcpCommand + "\""
+                    client("Claude Code", "claude mcp add typefly-desk -- \(cmd) --mcp", note: "在终端里运行这一行。")
+                    client("Claude Desktop", m.mcpJSON, note: "贴进 Claude 的「设置 › 开发者 › 编辑配置」那个文件里。")
+                    client(String(localized: "ChatGPT 桌面版、Codex"), "codex mcp add typefly-desk -- \(cmd) --mcp",
+                           note: "在终端里运行这一行，或者在 ChatGPT 桌面版的「设置 › MCP 服务器 › 添加」里选 STDIO，命令填上面引号里的路径，参数填 --mcp。网页版 ChatGPT 连不到这台 Mac。")
+                    client("Gemini CLI", "gemini mcp add -s user typefly-desk \(cmd) --mcp", note: "在终端里运行这一行。")
+                    client(String(localized: "千问（Qwen Code）"), "qwen mcp add typefly-desk \(cmd) --mcp", note: "在终端里运行这一行。")
+                    client(String(localized: "DeepSeek（在 Cherry Studio、ChatWise 里用）"), m.mcpJSON,
+                           note: "DeepSeek 官方没有能接 MCP 的桌面程序：在 Cherry Studio「设置 › MCP › 添加 › 从 JSON 导入」或 ChatWise「设置 › Tools › 从剪贴板导入 JSON」贴进去，再选 DeepSeek 模型。")
+                } header: { Text("怎么接") }
+                Section {
+                    LabeledContent("命令") { copy(cmd2) }
                     LabeledContent("接口地址（HTTP）") { copy(m.mcpURL) }
                     LabeledContent("令牌") {
                         HStack {
@@ -460,8 +470,8 @@ struct DeskSettingsView: View {
                             Button("换一个") { m.resetMCPToken() }
                         }
                     }
-                } header: { Text("怎么接") } footer: {
-                    Text("用命令接的（Claude Code、Claude Desktop、Gemini CLI）不用填令牌。只支持网址的，填接口地址，再加一个请求头 Authorization: Bearer 令牌。").foregroundStyle(.secondary)
+                } header: { Text("其他 AI（通用）") } footer: {
+                    Text("能填命令的：命令填上面这行（带 --mcp），不用令牌。只能填网址的：填接口地址，再加一个请求头 Authorization: Bearer 令牌。只在这台 Mac 上能连。").foregroundStyle(.secondary)
                 }
                 if !m.mcpLast.isEmpty {
                     Section { LabeledContent("最近一次") { Text(verbatim: m.mcpLast) } }
@@ -469,6 +479,14 @@ struct DeskSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+    private var cmd2: String { "\"" + m.mcpCommand + "\" --mcp" }
+    /// 一种 AI 一行：名字、能拷贝的那段、下面一行灰字说在哪贴
+    private func client(_ name: String, _ text: String, note: LocalizedStringKey) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent { copy(text) } label: { Text(verbatim: name) }
+            Text(note).font(.caption).foregroundStyle(.secondary)
+        }
     }
     private func copy(_ s: String, secret: Bool = false) -> some View {
         HStack(spacing: 6) {

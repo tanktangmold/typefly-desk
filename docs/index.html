@@ -116,11 +116,13 @@ footer{padding:40px 0 60px;color:var(--sub);font-size:14px;border-top:1px solid 
   <p data-l="en">Typefly Desk is also an MCP server. Screenshot-based computer use sends picture after picture and guesses pixel coordinates. Through Typefly, a desktop AI reads a numbered list of the window's buttons, fields and switches as text (a window reads in about 0.05–0.6 s), answers with a number, and the control is pressed directly — in the background. Turn it on in Settings › Connect other AI.</p>
   <p data-l="zh">小飞同时也是一个 MCP 服务。截图式的电脑控制要一张张发截图、再猜像素坐标；接上小飞，桌面 AI 读到的是窗口里按钮、输入框、开关的编号清单（纯文字，读一个窗口约 0.05–0.6 秒），回一个编号，小飞直接按那个控件，在后台完成。在「设置 › 接入其他 AI」里打开。</p>
   <p data-l="ja">Typefly Desk は MCP サーバーでもあります。スクリーンショット方式の操作は画像を何枚も送ってピクセル座標を推測します。Typefly を通すと、デスクトップ AI はウィンドウ内のボタン・入力欄・スイッチの番号付きリスト（テキスト、1 ウィンドウ約 0.05〜0.6 秒）を読み、番号で答えるだけ。操作はバックグラウンドで直接行われます。「設定 › ほかの AI と接続」でオンにします。</p>
-<pre><code># Claude Code
-claude mcp add typefly-desk -- "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp
+<pre><code>claude mcp add typefly-desk -- &quot;/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide&quot; --mcp       # Claude Code
+codex mcp add typefly-desk -- &quot;/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide&quot; --mcp        # ChatGPT desktop / Codex
+gemini mcp add -s user typefly-desk &quot;/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide&quot; --mcp   # Gemini CLI
+qwen mcp add typefly-desk &quot;/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide&quot; --mcp             # Qwen Code
 
-# Claude Desktop / Gemini CLI (mcpServers)
-{"mcpServers": {"typefly-desk": {"command": "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide", "args": ["--mcp"]}}}</code></pre>
+# Claude Desktop, DeepSeek (Cherry Studio / ChatWise), any other AI:
+{&quot;mcpServers&quot;: {&quot;typefly-desk&quot;: {&quot;command&quot;: &quot;/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide&quot;, &quot;args&quot;: [&quot;--mcp&quot;]}}}</code></pre>
   <p class="small" data-l="en">Tools: list_windows, read_window, click, set_text, choose, toggle, press_key, type_text, scroll, open, menu, screenshot. Local only (127.0.0.1, token). Payment, delete and send buttons and password fields are refused.</p>
   <p class="small" data-l="zh">工具：list_windows、read_window、click、set_text、choose、toggle、press_key、type_text、scroll、open、menu、screenshot。只在本机开放（127.0.0.1，要令牌）。付款、删除、发送按钮和密码框一律不替它按、不填。</p>
   <p class="small" data-l="ja">ツール：list_windows、read_window、click、set_text、choose、toggle、press_key、type_text、scroll、open、menu、screenshot。ローカルのみ（127.0.0.1、トークン必須）。支払い・削除・送信ボタンとパスワード欄は拒否します。</p>

@@ -783,11 +783,9 @@
  "让其他 AI 用小飞操作这台 Mac": "ほかの AI が Typefly でこの Mac を操作できるようにする",
  "Claude、ChatGPT、Gemini 这类桌面 AI 接上以后，用小飞读按钮、点按、填字，不用一张张截图，快很多。只在这台 Mac 上开放，要带令牌。": "Claude、ChatGPT、Gemini などのデスクトップ AI をつなぐと、スクリーンショットを何枚も撮る代わりに Typefly でボタンを読み、クリックし、入力します。ずっと速くなります。この Mac の中だけで、トークンが必要です。",
  "付款、删除、发送这类按钮和密码框，小飞照样不替它们按、不填。": "支払い・削除・送信のボタンとパスワード欄は、これまでどおり Typefly が代わりに押したり入力したりしません。",
- "Claude Desktop、Gemini CLI": "Claude Desktop、Gemini CLI",
  "接口地址（HTTP）": "アドレス（HTTP）",
  "令牌": "トークン",
  "怎么接": "つなぎ方",
- "用命令接的（Claude Code、Claude Desktop、Gemini CLI）不用填令牌。只支持网址的，填接口地址，再加一个请求头 Authorization: Bearer 令牌。": "コマンドでつなぐもの（Claude Code、Claude Desktop、Gemini CLI）はトークン不要です。URL しか入れられないものは、アドレスを入れて、ヘッダー Authorization: Bearer トークン を追加します。",
  "最近一次": "最後の利用",
  "共 %lld 次": "計 %lld 回",
  "回答的语气": "返事の口調",
@@ -814,5 +812,15 @@
  "比如：查东京机票": "例：東京の航空券",
  "名称": "名前",
  "要做的事": "やること",
- "说「%@」就再做一遍：": "「%@」と言えばもう一度："
+ "说「%@」就再做一遍：": "「%@」と言えばもう一度：",
+ "在终端里运行这一行。": "ターミナルでこの行を実行します。",
+ "贴进 Claude 的「设置 › 开发者 › 编辑配置」那个文件里。": "Claude の「設定 › 開発者 › 構成を編集」で開くファイルに貼り付けます。",
+ "在终端里运行这一行，或者在 ChatGPT 桌面版的「设置 › MCP 服务器 › 添加」里选 STDIO，命令填上面引号里的路径，参数填 --mcp。网页版 ChatGPT 连不到这台 Mac。": "ターミナルでこの行を実行するか、ChatGPT デスクトップ版の「設定 › MCP サーバー › 追加」で STDIO を選び、コマンドに上の引用符内のパス、引数に --mcp を入れます。Web 版 ChatGPT はこの Mac に接続できません。",
+ "ChatGPT 桌面版、Codex": "ChatGPT デスクトップ版・Codex",
+ "千问（Qwen Code）": "Qwen（Qwen Code）",
+ "DeepSeek（在 Cherry Studio、ChatWise 里用）": "DeepSeek（Cherry Studio・ChatWise で使う）",
+ "DeepSeek 官方没有能接 MCP 的桌面程序：在 Cherry Studio「设置 › MCP › 添加 › 从 JSON 导入」或 ChatWise「设置 › Tools › 从剪贴板导入 JSON」贴进去，再选 DeepSeek 模型。": "DeepSeek には MCP 対応の公式デスクトップアプリがありません。Cherry Studio（設定 › MCP › 追加 › JSON からインポート）か ChatWise（設定 › Tools › クリップボードから JSON をインポート）に貼り付け、DeepSeek のモデルを選びます。",
+ "命令": "コマンド",
+ "其他 AI（通用）": "その他の AI（共通）",
+ "能填命令的：命令填上面这行（带 --mcp），不用令牌。只能填网址的：填接口地址，再加一个请求头 Authorization: Bearer 令牌。只在这台 Mac 上能连。": "コマンドを入れられるもの：上の行（--mcp 付き）を入れれば、トークンは不要です。URL しか入れられないもの：アドレスを入れ、ヘッダー Authorization: Bearer トークン を追加します。この Mac からだけ接続できます。"
 }

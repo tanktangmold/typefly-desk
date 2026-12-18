@@ -783,11 +783,9 @@
  "让其他 AI 用小飞操作这台 Mac": "Laisser une autre IA utiliser Typefly sur ce Mac",
  "Claude、ChatGPT、Gemini 这类桌面 AI 接上以后，用小飞读按钮、点按、填字，不用一张张截图，快很多。只在这台 Mac 上开放，要带令牌。": "Une fois connectée, une IA de bureau comme Claude, ChatGPT ou Gemini lit les boutons, clique et tape avec Typefly, au lieu de prendre capture d’écran sur capture d’écran. Bien plus rapide. Ouvert uniquement sur ce Mac, avec un jeton.",
  "付款、删除、发送这类按钮和密码框，小飞照样不替它们按、不填。": "Typefly n’appuie toujours pas pour elles sur les boutons de paiement, de suppression ou d’envoi, et ne remplit pas les champs de mot de passe.",
- "Claude Desktop、Gemini CLI": "Claude Desktop, Gemini CLI",
  "接口地址（HTTP）": "Adresse (HTTP)",
  "令牌": "Jeton",
  "怎么接": "Comment connecter",
- "用命令接的（Claude Code、Claude Desktop、Gemini CLI）不用填令牌。只支持网址的，填接口地址，再加一个请求头 Authorization: Bearer 令牌。": "Les apps qui se connectent par une commande (Claude Code, Claude Desktop, Gemini CLI) n’ont pas besoin de jeton. Pour celles qui ne prennent qu’une URL : saisissez l’adresse et ajoutez l’en-tête Authorization: Bearer <jeton>.",
  "最近一次": "Dernière utilisation",
  "共 %lld 次": "%lld appels",
  "回答的语气": "Ton des réponses",
@@ -814,5 +812,15 @@
  "比如：查东京机票": "Par exemple : vols pour Tokyo",
  "名称": "Nom",
  "要做的事": "Tâche",
- "说「%@」就再做一遍：": "Dites « %@ » pour le refaire : "
+ "说「%@」就再做一遍：": "Dites « %@ » pour le refaire : ",
+ "在终端里运行这一行。": "Exécutez cette ligne dans Terminal.",
+ "贴进 Claude 的「设置 › 开发者 › 编辑配置」那个文件里。": "Collez-le dans le fichier que Claude ouvre via Réglages › Développeur › Modifier la configuration.",
+ "在终端里运行这一行，或者在 ChatGPT 桌面版的「设置 › MCP 服务器 › 添加」里选 STDIO，命令填上面引号里的路径，参数填 --mcp。网页版 ChatGPT 连不到这台 Mac。": "Exécutez cette ligne dans Terminal, ou dans l’app ChatGPT pour ordinateur, allez dans Réglages › Serveurs MCP › Ajouter, choisissez STDIO, indiquez comme commande le chemin entre guillemets ci-dessus et --mcp comme argument. ChatGPT sur le web ne peut pas joindre ce Mac.",
+ "ChatGPT 桌面版、Codex": "ChatGPT pour ordinateur, Codex",
+ "千问（Qwen Code）": "Qwen (Qwen Code)",
+ "DeepSeek（在 Cherry Studio、ChatWise 里用）": "DeepSeek (dans Cherry Studio ou ChatWise)",
+ "DeepSeek 官方没有能接 MCP 的桌面程序：在 Cherry Studio「设置 › MCP › 添加 › 从 JSON 导入」或 ChatWise「设置 › Tools › 从剪贴板导入 JSON」贴进去，再选 DeepSeek 模型。": "DeepSeek n’a pas d’app de bureau officielle compatible MCP : collez ceci dans Cherry Studio (Réglages › MCP › Ajouter › Importer depuis JSON) ou ChatWise (Réglages › Tools › Importer le JSON du presse-papiers), puis choisissez un modèle DeepSeek.",
+ "命令": "Commande",
+ "其他 AI（通用）": "Autre IA (général)",
+ "能填命令的：命令填上面这行（带 --mcp），不用令牌。只能填网址的：填接口地址，再加一个请求头 Authorization: Bearer 令牌。只在这台 Mac 上能连。": "Apps qui acceptent une commande : la ligne ci-dessus (avec --mcp), sans jeton. Apps qui n’acceptent qu’une URL : l’adresse plus l’en-tête Authorization: Bearer <jeton>. Accessible uniquement depuis ce Mac."
 }

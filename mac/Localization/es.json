@@ -783,11 +783,9 @@
  "让其他 AI 用小飞操作这台 Mac": "Dejar que otra IA use Typefly en este Mac",
  "Claude、ChatGPT、Gemini 这类桌面 AI 接上以后，用小飞读按钮、点按、填字，不用一张张截图，快很多。只在这台 Mac 上开放，要带令牌。": "Cuando conectas una IA de escritorio como Claude, ChatGPT o Gemini, usa Typefly para leer botones, hacer clic y escribir, en vez de tomar una captura tras otra. Mucho más rápido. Solo abierto en este Mac y con un token.",
  "付款、删除、发送这类按钮和密码框，小飞照样不替它们按、不填。": "Typefly sigue sin pulsar por ellas botones de pago, borrar o enviar, y no rellena campos de contraseña.",
- "Claude Desktop、Gemini CLI": "Claude Desktop, Gemini CLI",
  "接口地址（HTTP）": "Dirección (HTTP)",
  "令牌": "Token",
  "怎么接": "Cómo conectar",
- "用命令接的（Claude Code、Claude Desktop、Gemini CLI）不用填令牌。只支持网址的，填接口地址，再加一个请求头 Authorization: Bearer 令牌。": "Las apps que se conectan con un comando (Claude Code, Claude Desktop, Gemini CLI) no necesitan token. Las que solo aceptan una URL: pon la dirección y añade la cabecera Authorization: Bearer <token>.",
  "最近一次": "Último uso",
  "共 %lld 次": "%lld llamadas",
  "回答的语气": "Tono de las respuestas",
@@ -814,5 +812,15 @@
  "比如：查东京机票": "Por ejemplo: vuelos a Tokio",
  "名称": "Nombre",
  "要做的事": "Tarea",
- "说「%@」就再做一遍：": "Di «%@» para repetirlo: "
+ "说「%@」就再做一遍：": "Di «%@» para repetirlo: ",
+ "在终端里运行这一行。": "Ejecuta esta línea en Terminal.",
+ "贴进 Claude 的「设置 › 开发者 › 编辑配置」那个文件里。": "Pégalo en el archivo que Claude abre en Ajustes › Desarrollador › Editar configuración.",
+ "在终端里运行这一行，或者在 ChatGPT 桌面版的「设置 › MCP 服务器 › 添加」里选 STDIO，命令填上面引号里的路径，参数填 --mcp。网页版 ChatGPT 连不到这台 Mac。": "Ejecuta esta línea en Terminal, o en la app de escritorio de ChatGPT ve a Ajustes › Servidores MCP › Añadir, elige STDIO, pon como comando la ruta entre comillas de arriba y --mcp como argumento. ChatGPT en la web no llega a este Mac.",
+ "ChatGPT 桌面版、Codex": "ChatGPT de escritorio, Codex",
+ "千问（Qwen Code）": "Qwen (Qwen Code)",
+ "DeepSeek（在 Cherry Studio、ChatWise 里用）": "DeepSeek (en Cherry Studio o ChatWise)",
+ "DeepSeek 官方没有能接 MCP 的桌面程序：在 Cherry Studio「设置 › MCP › 添加 › 从 JSON 导入」或 ChatWise「设置 › Tools › 从剪贴板导入 JSON」贴进去，再选 DeepSeek 模型。": "DeepSeek no tiene app de escritorio oficial con MCP: pégalo en Cherry Studio (Ajustes › MCP › Añadir › Importar desde JSON) o ChatWise (Ajustes › Tools › Importar JSON del portapapeles) y elige un modelo DeepSeek.",
+ "命令": "Comando",
+ "其他 AI（通用）": "Otra IA (general)",
+ "能填命令的：命令填上面这行（带 --mcp），不用令牌。只能填网址的：填接口地址，再加一个请求头 Authorization: Bearer 令牌。只在这台 Mac 上能连。": "Apps que aceptan un comando: la línea de arriba (con --mcp), sin token. Apps que solo aceptan una URL: la dirección y la cabecera Authorization: Bearer <token>. Solo accesible desde este Mac."
 }

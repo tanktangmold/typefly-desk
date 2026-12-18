@@ -40,11 +40,17 @@ Screenshot-based "computer use" sends picture after picture and guesses pixel co
 Turn it on in **Settings › Connect other AI**, then:
 
 ```sh
-# Claude Code
-claude mcp add typefly-desk -- "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp
+claude mcp add typefly-desk -- "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp            # Claude Code
+codex mcp add typefly-desk -- "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp             # ChatGPT desktop app and Codex (shared config)
+gemini mcp add -s user typefly-desk "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp        # Gemini CLI
+qwen mcp add typefly-desk "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp                  # Qwen Code
 ```
 
-Claude Desktop and Gemini CLI: add `{"mcpServers": {"typefly-desk": {"command": "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide", "args": ["--mcp"]}}}`. The `--mcp` command only relays to the running Typefly Desk, so macOS permissions stay with Typefly Desk. Clients that take a URL use `http://127.0.0.1:47821/mcp` with the token shown in Settings. It listens on 127.0.0.1 only, refuses requests from web pages, and still never presses payment, delete or send buttons or fills password fields.
+- **Claude Desktop**, and **DeepSeek** through Cherry Studio or ChatWise (DeepSeek has no official MCP desktop app): add `{"mcpServers": {"typefly-desk": {"command": "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide", "args": ["--mcp"]}}}`.
+- **ChatGPT on the web** cannot reach a local server.
+- **Any other AI**: give it the command above with `--mcp`, or the URL `http://127.0.0.1:47821/mcp` with the header `Authorization: Bearer <token>` shown in Settings.
+
+The `--mcp` command only relays to the running Typefly Desk, so macOS permissions stay with Typefly Desk. It listens on 127.0.0.1 only, refuses requests from web pages, and still never presses payment, delete or send buttons or fills password fields.
 
 ## Privacy
 

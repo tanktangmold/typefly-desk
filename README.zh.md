@@ -40,11 +40,17 @@ Typefly Desk 是一个开源的桌面助手，支持 Mac 和 Windows。你说一
 在 **设置 › 接入其他 AI** 里打开，然后：
 
 ```sh
-# Claude Code
-claude mcp add typefly-desk -- "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp
+claude mcp add typefly-desk -- "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp            # Claude Code
+codex mcp add typefly-desk -- "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp             # ChatGPT 桌面版和 Codex（同一份配置）
+gemini mcp add -s user typefly-desk "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp        # Gemini CLI
+qwen mcp add typefly-desk "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp                  # 千问 Qwen Code
 ```
 
-Claude Desktop、Gemini CLI：加上 `{"mcpServers": {"typefly-desk": {"command": "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide", "args": ["--mcp"]}}}`。`--mcp` 只是把请求转给正在运行的 Typefly Desk，系统权限还是算在 Typefly Desk 头上。只支持网址的，用 `http://127.0.0.1:47821/mcp` 加设置里显示的令牌。只在 127.0.0.1 上开放，网页发来的请求一律拒绝；付款、删除、发送按钮和密码框照样不替它按、不填。
+- **Claude Desktop**，以及通过 Cherry Studio、ChatWise 用的 **DeepSeek**（DeepSeek 官方没有能接 MCP 的桌面程序）：加上 `{"mcpServers": {"typefly-desk": {"command": "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide", "args": ["--mcp"]}}}`。
+- **网页版 ChatGPT** 连不到本机。
+- **其他 AI**：给它上面带 `--mcp` 的命令，或者网址 `http://127.0.0.1:47821/mcp` 加设置里显示的请求头 `Authorization: Bearer 令牌`。
+
+`--mcp` 只是把请求转给正在运行的 Typefly Desk，系统权限还是算在 Typefly Desk 头上。只在 127.0.0.1 上开放，网页发来的请求一律拒绝；付款、删除、发送按钮和密码框照样不替它按、不填。
 
 ## 隐私
 
