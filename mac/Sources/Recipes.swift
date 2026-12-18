@@ -27,7 +27,7 @@ enum GuideFolders {
 
     /// 文件夹、文件的名字（和 Windows 一样，同一个名字两边是同一个文件夹）：Windows 文件名里不能用的字换成 _，
     /// 去掉头尾的点和空格，最多 max 个字；空的用 empty
-    static func safeName(_ s: String, max: Int = 40, empty: String = "做法") -> String {
+    static func safeName(_ s: String, max: Int = 40, empty: String = "技能") -> String {
         let bad = Set("<>:\"/\\|?*")
         var out = ""
         for ch in s.trimmingCharacters(in: .whitespaces) {
@@ -423,7 +423,7 @@ final class GuideRecipe {
         }
         let items = GuideSchedule.shared.items.filter { $0.recipe == name }
         if !items.isEmpty {
-            s += "\n## " + String(localized: "定时") + "\n\n" + items.map { "- " + $0.describe }.joined(separator: "\n") + "\n"
+            s += "\n## " + String(localized: "定时任务") + "\n\n" + items.map { "- " + $0.describe }.joined(separator: "\n") + "\n"
         }
         if !fileName.isEmpty { s += "\n" + String(localized: "成果文件名：") + fileName + "\n" }
         s += "\n" + String(localized: "（\(created) 用 Typefly Desk \(version) 存的。做法.json 是给向导读的，别手改。）") + "\n"
@@ -440,7 +440,7 @@ final class GuideRecipe {
         try? text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    /// 最近一次的记录（我的做法里显示）；没跑过是 nil
+    /// 最近一次的记录（我的技能里显示）；没跑过是 nil
     var lastRun: String? {
         guard let text = try? String(contentsOf: folder.appendingPathComponent(Self.runsName), encoding: .utf8) else { return nil }
         return text.components(separatedBy: "\n").last { $0.hasPrefix("- ") }.map { String($0.dropFirst(2)) }
@@ -485,7 +485,7 @@ final class RecipeRun {
     var next: RecipeStep? { pointer < recipe.steps.count ? recipe.steps[pointer] : nil }
 }
 
-// MARK: 存成做法：一次 AI（不发截图），把做过的步骤整理成做法（和 Windows 一样的问法、一样的回答、一样的合法）
+// MARK: 存成技能：一次 AI（不发截图），把做过的步骤整理成做法（和 Windows 一样的问法、一样的回答、一样的合法）
 
 enum GuideRecipeMaker {
     static var fakeForTest: [String: Any]?
@@ -511,7 +511,7 @@ enum GuideRecipeMaker {
         ]
     }
 
-    /// 和 Windows 一字不差（只是 PC 换成 Mac）：同样的做过的事，两边整理出来的做法一样
+    /// 和 Windows 一字不差（只是 PC 换成 Mac）：同样的历史记录，两边整理出来的做法一样
     static let system = """
     You turn a task that the on-screen guide inside Typefly Desk (an app on the user's Mac) just finished into a reusable recipe, so the guide can repeat it later on its own, mostly without asking an AI.
     You get the user's goal, today's date, and the numbered steps that were done (kind, what the guide said, the control it acted on, the value it typed or chose, what it expected to see).
@@ -620,7 +620,7 @@ enum GuideRecipeMaker {
     }
 }
 
-// MARK: 网页的网址（存成做法时记下从哪一页开始）：只留主机和路径，不留 ? 后面的（和 Windows 一样）
+// MARK: 网页的网址（存成技能时记下从哪一页开始）：只留主机和路径，不留 ? 后面的（和 Windows 一样）
 
 extension AX {
     static func webURL(of task: TaskWindow) -> String? {

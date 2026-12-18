@@ -1,8 +1,8 @@
 import AppKit
 
-// MARK: - 「做过的事」（0.9.18）：向导做成的每个任务一条记录（你让它做了什么、什么时候、在哪个 App、做了哪几步、改了什么），
+// MARK: - 「历史记录」（0.9.18）：向导做成的每个任务一条记录（你让它做了什么、什么时候、在哪个 App、做了哪几步、改了什么），
 // 在一个窗口里看、搜、删，不用去文件夹里一个个打开文件。只存做成的：取消、结束、停下、关掉的、自己检查说「可能没做完」的不存
-// （TaskRecord.keeps）。记录只在这台 Mac 上（guide-tasks/年-月.jsonl），密码、验证码、卡号不记。入口：提问框还没提问时的「做过的事」
+// （TaskRecord.keeps）。记录只在这台 Mac 上（guide-tasks/年-月.jsonl），密码、验证码、卡号不记。入口：提问框还没提问时的「历史记录」
 
 /// 一条做成的任务（从 guide-tasks 里读出来的一行）
 struct TaskHistoryEntry {
@@ -32,8 +32,8 @@ struct TaskHistoryEntry {
         var parts: [String] = []
         if let time {
             let f = DateFormatter()
-            f.locale = Locale(identifier: "zh_CN")
-            f.dateFormat = Calendar.current.isDate(time, equalTo: Date(), toGranularity: .year) ? "M月d日 HH:mm" : "yyyy年M月d日 HH:mm"
+            f.locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
+            f.setLocalizedDateFormatFromTemplate(Calendar.current.isDate(time, equalTo: Date(), toGranularity: .year) ? "MMMd HH:mm" : "yyyyMMMd HH:mm")
             parts.append(f.string(from: time))
         }
         if !modeName.isEmpty { parts.append(modeName) }
@@ -122,7 +122,7 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
     private init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 620), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
-        w.title = String(localized: "做过的事")
+        w.title = String(localized: "历史记录")
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 480, height: 360)
         super.init(window: w)
@@ -137,7 +137,7 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
         search.placeholderString = String(localized: "搜：做了什么、哪个 App")
         search.delegate = self
         search.sendsSearchStringImmediately = true
-        search.setAccessibilityLabel(String(localized: "搜做过的事"))
+        search.setAccessibilityLabel(String(localized: "搜索历史记录"))
         countLabel.font = .systemFont(ofSize: 12)
         countLabel.textColor = .secondaryLabelColor
         let top = NSStackView(views: [search, countLabel, deleteAllButton])

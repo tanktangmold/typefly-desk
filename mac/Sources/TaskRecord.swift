@@ -82,7 +82,7 @@ func clip(_ value: Any?, _ max: Int) -> String {
 }
 
 // MARK: 本机任务记录：每个做成的任务一行 JSON（~/Library/Application Support/Typefly/guide-tasks/YYYY-MM.jsonl），只记文字、不截图；密码、验证码、卡号不记。
-// 在「做过的事」窗口里看、删（TaskHistory.swift）
+// 在「历史记录」窗口里看、删（TaskHistory.swift）
 
 final class TaskRecord {
     struct Step {
@@ -165,7 +165,7 @@ final class TaskRecord {
         return Self.folder.appendingPathComponent(f.string(from: started) + ".jsonl")
     }
 
-    /// 只留做成的：向导做完、自己检查没说「可能没做完」（70 分以下）。取消、结束、停下、关掉的都不存（「做过的事」里只有做成的）
+    /// 只留做成的：向导做完、自己检查没说「可能没做完」（70 分以下）。取消、结束、停下、关掉的都不存（「历史记录」里只有做成的）
     static func keeps(end: String, score: Int) -> Bool { end == "done" && (score < 0 || score >= 70) }
 
     /// 存一行（每个任务只存一次；没做成的不存）

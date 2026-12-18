@@ -2,7 +2,7 @@ import AppKit
 
 // MARK: - 成果：这一次做出来的文件（规格 §3，和 Windows 版一样）
 // 「帮我做」开始时记下「下载」里原来有什么；做完把新下载好的文件（还在下的 .crdownload / .download / .part 这类不算）
-// 抄进这一次的成果文件夹，按做法的 file_name 起名（原来的留在「下载」里）。
+// 抄进这一次的成果文件夹，用技能的 file_name 起名（原来的留在「下载」里）。
 // AI 写文件的一步（save_file）也只写进这个文件夹：xlsx / docx / pptx / pdf / csv / md / txt / html（别的写成 .txt），从不覆盖：同名的加「 (2)」。
 // pptx、pdf 在 OfficeWriter.swift（0.9.14 起，和 Windows 0.7 一样）。改你放进来的文件也一样：改过的版本写成「原名（修改）.xlsx」放进这里，原文件不动。
 // html 是 AI 照着别人的网页写的：去掉脚本这类东西再写（OfficeFiles.safeHTML，和 Windows 0.6.6 的 SafeHtml 一样，开头先放内容安全策略）。
@@ -82,7 +82,7 @@ final class GuideOutputs {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             for (i, src) in got.done.enumerated() {
-                // 和 Windows 一样：按做法起名（好几个加 _1 _2），没有就用原来的名字；同名的加「 (2)」
+                // 和 Windows 一样：用技能起名（好几个加 _1 _2），没有就用原来的名字；同名的加「 (2)」
                 let ext = src.pathExtension
                 let stem = namePattern.isEmpty ? src.deletingPathExtension().lastPathComponent
                                                : GuideFolders.safeName(namePattern) + (got.done.count > 1 ? "_\(i + 1)" : "")

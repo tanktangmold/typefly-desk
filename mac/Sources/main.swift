@@ -135,16 +135,17 @@ if let i = CommandLine.arguments.firstIndex(of: "--echo-test"), i + 1 < CommandL
 if let i = CommandLine.arguments.firstIndex(of: "--speak-test") {
     let a = CommandLine.arguments
     Speaker.silentForTest = false
-    NaturalVoice.volume = i + 1 < a.count ? Float(a[i + 1]) ?? 0 : 0
+    Speaker.volumeForTest = i + 1 < a.count ? Float(a[i + 1]) ?? 0 : 0
     Task { @MainActor in
         func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
         let t0 = Date()
         func log(_ s: String) { print(String(format: "[%5.2f] ", Date().timeIntervalSince(t0)) + s) }
         Speaker.onSayForTest = { log("要说：\($0)") }
-        NaturalVoice.onSoundForTest = { log("  出声 \(String(format: "%.1f", $0)) 秒") }
+        Speaker.onSoundForTest = { log("  出声") }
+        log("声音：\(Voices.info(for: Voices.main)?.name ?? "?")")
         Speaker.shared.onChange = { log(Speaker.shared.speaking ? "  说" : "  静") }
-        NaturalVoice.shared.warmUp(Speaker.readyPhrases)
-        await wait(4)
+        Speaker.shared.warmUp()
+        await wait(2)
         Speaker.shared.say("好的", .important)
         await wait(2)
         Speaker.shared.say("我会打开右上角的控制中心，把声音调小一点，然后告诉你调到了多少。", .important)
@@ -158,35 +159,6 @@ if let i = CommandLine.arguments.firstIndex(of: "--speak-test") {
         exit(0)
     }
     runDevLoop()
-}
-
-// 开发用：--voice-pack 下载好的包.tar.bz2（按「下载自然的声音」同一套核对、解开、装好）；--voice-say 文件夹 句子…（六个人各念一遍，存成 wav，不出声）
-if let i = CommandLine.arguments.firstIndex(of: "--voice-pack"), i + 1 < CommandLine.arguments.count {
-    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("typefly-voice-dev", isDirectory: true)
-    try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-    print(VoicePack.unpack(URL(fileURLWithPath: CommandLine.arguments[i + 1]), in: tmp) ?? "installed \(NaturalVoice.installed)")
-    try? FileManager.default.removeItem(at: tmp)
-    exit(0)
-}
-if let i = CommandLine.arguments.firstIndex(of: "--voice-say"), i + 2 < CommandLine.arguments.count {
-    let a = CommandLine.arguments, was = UserDefaults.standard.string(forKey: "voicePerson")
-    Task { @MainActor in
-        for p in VoicePerson.all {
-            VoicePerson.chosen = p
-            for (k, t) in a.dropFirst(i + 2).enumerated() {
-                let t0 = Date(), (s, rate) = await NaturalVoice.shared.samples(t), used = Date().timeIntervalSince(t0)
-                let f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!, b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: AVAudioFrameCount(max(1, s.count)))!
-                b.frameLength = AVAudioFrameCount(s.count)
-                s.withUnsafeBufferPointer { if let x = $0.baseAddress { b.floatChannelData![0].update(from: x, count: s.count) } }
-                let set: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false]
-                try? AVAudioFile(forWriting: URL(fileURLWithPath: "\(a[i + 1])/\(p.id)-\(k).wav"), settings: set).write(from: b)
-                print(String(format: "%@ %d: %.2f s for %.2f s", p.id, k, used, Double(s.count) / rate))
-            }
-        }
-        if let was { UserDefaults.standard.set(was, forKey: "voicePerson") } else { UserDefaults.standard.removeObject(forKey: "voicePerson") }
-        exit(0)
-    }
-    RunLoop.main.run()
 }
 
 // 开发用：语音对话真的走一遍（见 ScreenGuide.talkTest）
@@ -539,20 +511,23 @@ if let i = CommandLine.arguments.firstIndex(of: "--desk-look"), i + 1 < CommandL
     let dir = CommandLine.arguments[i + 1], was = UserDefaults.standard.string(forKey: "ai.service")
     NSApplication.shared.setActivationPolicy(.accessory)
     Task { @MainActor in
-        for s in DeskAI.Service.allCases {
-            for dark in [false, true] {
-                DeskSettings.shared.show()
-                DeskModel.shared.service = s
-                let w = DeskSettings.shared.window!
-                w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                try? await Task.sleep(nanoseconds: 900_000_000)
-                if let v = w.contentView?.superview, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
-                    v.cacheDisplay(in: v.bounds, to: r)
-                    try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/desk-\(s.rawValue)-\(dark ? "dark" : "light").png"))
-                }
-                print("\(s.rawValue) \(NSStringFromSize(w.frame.size)) window \(w.windowNumber)")
-            }
+        @MainActor func shot(_ name: String, dark: Bool) async {
+            let w = DeskSettings.shared.window!
+            w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            // 真的截屏幕上的窗口（侧边栏的玻璃画不进 cacheDisplay）
+            let t = Process()
+            t.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            t.arguments = ["-x", "-o", "-l", "\(w.windowNumber)", "\(dir)/desk-\(name)-\(dark ? "dark" : "light").png"]
+            try? t.run(); t.waitUntilExit()
+            print("\(name) \(NSStringFromSize(w.frame.size))")
         }
+        for page in DeskPage.allCases {
+            DeskSettings.shared.show(page: page)
+            for dark in page == .start ? [false, true] : [false] { await shot(page.rawValue, dark: dark) }
+        }
+        DeskSettings.shared.show(page: .ai)
+        for s in DeskAI.Service.allCases { DeskModel.shared.service = s; await shot("ai-\(s.rawValue)", dark: false) }
         if let was { UserDefaults.standard.set(was, forKey: "ai.service") } else { UserDefaults.standard.removeObject(forKey: "ai.service") }
         exit(0)
     }
@@ -611,7 +586,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--search-test"), i + 1 < Comman
     NSApplication.shared.run()
 }
 
-// 开发用：TypeflyGuide --history-test —— 「做过的事」（0.9.18）走一遍（临时文件夹，不问 AI、不碰你自己的记录）：只存做成的、
+// 开发用：TypeflyGuide --history-test —— 「历史记录」（0.9.18）走一遍（临时文件夹，不问 AI、不碰你自己的记录）：只存做成的、
 // 窗口里看得到、搜、看步骤、删一条、全部删除
 if CommandLine.arguments.contains("--history-test") {
     NSApplication.shared.setActivationPolicy(.accessory)
@@ -864,7 +839,7 @@ if CommandLine.arguments.contains("--click-test") {
     NSApplication.shared.run()
 }
 
-// 开发用：TypeflyGuide --recipes-click-test [shots] ——「我的做法」窗口和「定时…」「新提醒」框用真的点击走一遍（光标不动；做法和定时都在临时的测试文件夹里）。
+// 开发用：TypeflyGuide --recipes-click-test [shots] ——「我的技能」窗口和「定时任务…」「新提醒」框用真的点击走一遍（光标不动；做法和定时都在临时的测试文件夹里）。
 // shots：把向导自己的窗口截成 PNG 放在当前文件夹。全过打印 RECIPES CLICK TEST: OK
 if CommandLine.arguments.contains("--recipes-click-test") {
     NSApplication.shared.setActivationPolicy(.accessory)
@@ -923,7 +898,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = menu
         ScreenGuide.shared.installHotKey()
         DeskMenu.shared.install()
-        // 定时、提醒（「我的做法」里加的）：开机加载起每 30 秒看一次，到时间了摆一张卡片（锁屏、正在做事时等着）
+        Voices.cleanUpOld()
+        // 定时、提醒（「我的技能」里加的）：开机加载起每 30 秒看一次，到时间了摆一张卡片（锁屏、正在做事时等着）
         GuideSchedule.shared.onDue = { item in ScreenGuide.shared.showDue(item) }
         GuideSchedule.shared.canShow = { ScreenGuide.shared.canShowDue }
         GuideSchedule.shared.start()
@@ -937,7 +913,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !CommandLine.arguments.contains("--background") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 // 第一次用：先接上 AI
-                if !DeskAI.ready { DeskSettings.shared.show() }
+                if DeskModel.shared.stepsLeft > 0 { DeskSettings.shared.show(page: .start) }
                 else if !ScreenGuide.shared.active { ScreenGuide.shared.start() }
             }
         }

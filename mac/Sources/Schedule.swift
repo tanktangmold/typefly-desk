@@ -5,7 +5,7 @@ import AppKit
 // 文件里就是一个数组，每一项 {id, title, recipe（空的是提醒）, repeat once|daily|weekly|monthly, time HH:mm, day（每月几号，31 = 月底）,
 // weekday（1 周一 … 7 周日）, next, last（yyyy-MM-ddTHH:mm:ss）, fails_in_row, paused}。
 // 向导开机就在后台：每 30 秒看一次。锁着屏、正在做别的任务：等。关机错过的：晚了不到 3 天的补上，再久的跳过排到下一次（只一次的照样摆）。
-// 提醒：「⏰ 提醒：…」知道了 / 10 分钟后（响一声）。做法：「⏰ 到时间了：按做法「X」做」开始做 / 晚点（1 小时）/ 这次跳过，
+// 提醒：「⏰ 提醒：…」知道了 / 10 分钟后（响一声）。做法：「⏰ 到时间了：用技能「X」做」开始做 / 晚点（1 小时）/ 这次跳过，
 // 跟着「不回的时候」倒计时；连着 3 次没做成就先停下这个定时
 
 struct ScheduleItem: Equatable {
@@ -105,7 +105,16 @@ struct ScheduleItem: Equatable {
         return nil
     }
 
-    static let weekdayNames = ["一", "二", "三", "四", "五", "六", "日"]
+    /// 周一到周日。中文界面是「一…日」（接在「周」「每周」后面）；别的语言是那种语言的整名（月曜日、Monday、lunes）
+    static var weekdayNames: [String] {
+        let ui = Bundle.main.preferredLocalizations.first ?? "en"
+        if ui.hasPrefix("zh") { return ["一", "二", "三", "四", "五", "六", "日"] }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: ui)
+        let s = f.standaloneWeekdaySymbols ?? f.weekdaySymbols ?? []
+        guard s.count == 7 else { return ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] }
+        return Array(s[1...]) + [s[0]]
+    }
 
     /// 「每月 3 号 09:00」「每周五 17:00」「每天 08:30」「每月最后一天 09:00」「12/20 09:00」（和 Windows 一样）
     var whenText: String {
@@ -119,13 +128,13 @@ struct ScheduleItem: Equatable {
         }
     }
 
-    /// 「每周五 17:00 · 提醒：交周报」「每月 3 号 09:00 · 跑做法「下载乐天月度账单」」（和 Windows 一样）
+    /// 「每周五 17:00 · 提醒：交周报」「每月 3 号 09:00 · 用技能「下载乐天月度账单」」（和 Windows 一样）
     var describe: String {
-        whenText + " · " + (isReminder ? String(localized: "提醒：\(title)") : String(localized: "跑做法「\(recipe)」"))
+        whenText + " · " + (isReminder ? String(localized: "提醒：\(title)") : String(localized: "用技能「\(recipe)」"))
             + (paused ? String(localized: "（停了）") : "")
     }
 
-    // MARK: 「定时…」「新提醒」框里选的（不问 AI，和 Windows 的 ScheduleDialog 一样）
+    // MARK: 「定时任务…」「新提醒」框里选的（不问 AI，和 Windows 的 ScheduleDialog 一样）
 
     enum PickError: LocalizedError, Equatable {
         case noTitle, past
@@ -369,7 +378,7 @@ enum ScheduleMaker {
     }
 
     static var notUnderstood: String {
-        String(localized: "没看懂这一句是什么时候做什么。换个说法试试，比如：每月 3 号早上 9 点跑「下载账单」；或者用「定时…」「新提醒」按钮。")
+        String(localized: "没看懂这一句是什么时候做什么。换个说法试试，比如：每月 3 号早上 9 点跑「下载账单」；或者用「定时任务…」「新提醒」按钮。")
     }
 
     static func user(sentence: String, recipes: [String], now: Date) -> String {
@@ -401,7 +410,7 @@ enum ScheduleMaker {
         x.weekday = i("weekday")
         if !x.recipe.isEmpty && !recipes.contains(x.recipe) {
             guard let near = recipes.first(where: { $0.contains(x.recipe) || x.recipe.contains($0) }) else {
-                throw Failure(message: String(localized: "没有叫「\(x.recipe)」的做法。"))
+                throw Failure(message: String(localized: "没有叫「\(x.recipe)」的技能。"))
             }
             x.recipe = near
         }

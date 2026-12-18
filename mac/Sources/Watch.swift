@@ -29,7 +29,7 @@ final class WatchAction {
         self.at = at
     }
 
-    /// 「指给我看」「一起做」存成做法时，你自己做的这一步（和 Windows 的 Merge 一样：轮到你的是 Sensitive，不留字）
+    /// 「指给我看」「一起做」存成技能时，你自己做的这一步（和 Windows 的 Merge 一样：轮到你的是 Sensitive，不留字）
     var recipeStep: RecipeStep {
         var s = RecipeStep()
         s.kind = manual ? "Sensitive" : kind
@@ -231,7 +231,7 @@ final class AXWatchSource: WatchSource {
 
 // MARK: - 记
 
-/// 看我做：你自己做一遍，向导记下每一步。也在「指给我看」「一起做」里悄悄记着（你点的和向导指的不一样时，存成做法按你做的存）
+/// 看我做：你自己做一遍，向导记下每一步。也在「指给我看」「一起做」里悄悄记着（你点的和向导指的不一样时，存成技能按你做的存）
 final class WatchRecorder {
     private(set) var actions: [WatchAction] = []
     var changed: (() -> Void)?
@@ -627,7 +627,7 @@ final class WatchRecorder {
     private static func short(_ s: String) -> String { s.count > 40 ? String(s.prefix(40)) + "…" : s }
 }
 
-// MARK: - 存成做法：哪些值每次会变（日期、月份），怎么变（和 Windows 的 WatchRecipe 一样）
+// MARK: - 存成技能：哪些值每次会变（日期、月份），怎么变（和 Windows 的 WatchRecipe 一样）
 
 enum WatchRecipe {
     struct Guess: Equatable {

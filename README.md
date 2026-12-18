@@ -16,12 +16,12 @@ Typefly Desk is an open-source helper for macOS and Windows. You talk to it, it 
 | You can't find a setting | "Where do I turn off notification previews?" It circles the place, or does it for you |
 | The app or site is in a language you can't read | Ask in your own language. It reads the screen and does the task |
 | Form filling and clicking | "Change the stock to 20 and save it." You get a list of what changed, before and after |
-| You do the same thing every week | Do it once yourself, save it as a recipe, schedule it |
+| You do the same thing every week | Do it once yourself, save it as a skill, schedule it |
 
 ## How it works with you
 
 - **Hands-free (Mac).** Say "Hey Typefly" (Chinese: 呼叫小飞) and the task in one breath. No key, no Return. Interrupt any time: "stop", "no, the other one".
-- **It answers out loud (Mac)** with natural voices generated on your Mac.
+- **It answers out loud (Mac)** with the voices built into macOS. Pick one per language in Settings, and download the “Premium” ones for the most natural sound.
 - **You see where it clicks.** A small flying cursor and a ripple show each action. Your own mouse pointer stays yours.
 - **It does not stop to ask at every step.** It asks when the decision is really yours.
 - **It checks its own work** and shows the changes when it's done.
@@ -40,10 +40,10 @@ Press Esc at any time to stop.
 
 | | macOS | Windows |
 |---|---|---|
-| Version | 0.15.0 | 0.8.0 |
-| Do it for me / show me where / recipes / history | ✓ | ✓ |
+| Version | 0.16.0 | 0.8.0 |
+| Do it for me / show me where / skills / history | ✓ | ✓ |
 | Hands-free conversation, wake word, spoken answers, drawing on the screen | ✓ | not yet |
-| Interface language | English, Chinese | Chinese |
+| Interface language | 12 languages (English, Simplified and Traditional Chinese, Japanese, Korean, Vietnamese, Thai, Spanish, French, German, Russian, Portuguese); follows your Mac | Chinese |
 
 Needs macOS 26.4 or later on Apple silicon, or Windows 11 x64. This is early software: it can misread a screen. Watch it on anything important.
 
@@ -53,7 +53,6 @@ Needs macOS 26.4 or later on Apple silicon, or Windows 11 x64. This is early sof
 
 ```sh
 cd mac
-./fetch-deps.sh          # speech library, checked by SHA-256
 ./build.sh --install     # builds, signs and installs to ~/Applications
 ```
 

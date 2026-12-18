@@ -98,7 +98,7 @@ import AVFoundation
         for want in [[["hu", "fu", "wu"], ["jiao", "qiao", "jie"], xiao, fei], [xiao, ["fei"], xiao, ["fei"]], [["hei", "hai", "wei"], xiao, ["fei"]]] as [[Set<String>]] {
             if let end = match(want) { return after(chars, end + 1) }
         }
-        if let r = text.range(of: #"\b(hey|hi|ok|okay|call)[, ]+(type ?fly|xiao ?fei|shao ?fei|faye?)\b|シャオフェイ|小飛"#, options: [.regularExpression, .caseInsensitive]) {
+        if let r = text.range(of: #"\b(hey|hi|ok|okay|call|oye|hola|eh|hé|hallo|ei|oi|olá)[, ]+(type ?fly|xiao ?fei|shao ?fei|faye?)\b|(ヘイ|ねえ|ねぇ)?[、 ]?タイプ ?フライ|シャオフェイ|小飛|(헤이|해이) ?타(입|이프) ?플라이|(эй|хей) ?тайп ?флай|(เฮ้|เฮ) ?ไทป์ ?ฟลาย"#, options: [.regularExpression, .caseInsensitive]) {
             return after(Array(text[r.upperBound...]), 0)
         }
         return nil

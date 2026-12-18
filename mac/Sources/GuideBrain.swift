@@ -804,14 +804,14 @@ struct GuidePlan {
         for a in answers {
             let l = a.lowercased()
             if l.contains("ppt") || a.contains("幻灯片") || a.contains("投影片") || a.contains("簡報") || a.contains("スライド")
-                || l.contains("powerpoint") || l.contains("keynote") || l.contains("slides") { return "pptx" }
+                || l.contains("powerpoint") || l.contains("keynote") || l.contains("slides") || ["diapositiva", "présentation", "präsentation", "презентац", "apresentação", "슬라이드", "trình chiếu", "สไลด์"].contains(where: l.contains) { return "pptx" }
             if l.contains("pdf") { return "pdf" }
             if l.contains("markdown") { return "md" }
-            if l.contains("excel") || a.contains("表格") || l.contains("spreadsheet") { return "xlsx" }
-            if a.contains("网页") || a.contains("網頁") || l.contains("html") || l.contains("web") || a.contains("ウェブ") { return "html" }
-            if l.contains("word") || a.contains("文档") || a.contains("文檔") || a.contains("文書") || l.contains("document") { return "docx" }
-            if a.contains("告诉") || a.contains("告訴") || a.contains("直接") || a.contains("教えて") || l.contains("tell") { return "answer" }
-            if a.contains("纯文本") || a.contains("純文字") || a.contains("テキスト") || l.contains("txt") || l.contains("plain text") { return "txt" }
+            if l.contains("excel") || a.contains("表格") || l.contains("spreadsheet") || ["hoja de cálculo", "tableur", "tabelle", "таблиц", "planilha", "스프레드시트", "bảng tính", "ตาราง", "スプレッドシート"].contains(where: l.contains) { return "xlsx" }
+            if a.contains("网页") || a.contains("網頁") || l.contains("html") || l.contains("web") || a.contains("ウェブ") || ["página", "page", "seite", "страниц", "웹", "trang", "เว็บ"].contains(where: l.contains) { return "html" }
+            if l.contains("word") || a.contains("文档") || a.contains("文檔") || a.contains("文書") || l.contains("document") || ["documento", "dokument", "документ", "문서", "tài liệu", "เอกสาร"].contains(where: l.contains) { return "docx" }
+            if a.contains("告诉") || a.contains("告訴") || a.contains("直接") || a.contains("教えて") || l.contains("tell") || ["dime", "dis-moi", "sag", "скажи", "diga", "말해", "알려", "nói", "trả lời", "บอก", "respuesta", "réponse", "antwort", "ответ", "resposta", "答え"].contains(where: l.contains) { return "answer" }
+            if a.contains("纯文本") || a.contains("純文字") || a.contains("テキスト") || l.contains("txt") || l.contains("plain text") || ["texto", "texte", "text", "текст", "텍스트", "văn bản", "ข้อความ"].contains(where: l.contains) { return "txt" }
         }
         return nil
     }

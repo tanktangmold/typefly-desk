@@ -1,0 +1,6 @@
+{
+ "NSMicrophoneUsageDescription": "Typefly Desk는 사용자가 말을 걸 때 듣습니다. 호출어를 켜 두면 자기 이름이 불리는지도 듣습니다. 음성은 이 Mac에서 텍스트로 변환하며 업로드하거나 저장하지 않습니다.",
+ "NSDesktopFolderUsageDescription": "Typefly Desk는 사용자가 Typefly에 추가했거나 질문에서 이름을 말한 파일을 여기에서 읽어 작업에 그 내용을 사용합니다(읽은 내용은 작업을 위해 사용자의 AI 서비스로 보냅니다). Typefly가 제안한 명령에서 ‘실행’을 눌렀을 때도 이 폴더를 읽습니다.",
+ "NSDocumentsFolderUsageDescription": "Typefly Desk는 저장한 레시피와 작업으로 만든 파일을 여기의 ‘Typefly 做法’ 및 ‘Typefly 成果’ 폴더에 보관합니다. 여기의 다른 파일은 사용자가 Typefly에 추가했거나, 질문에서 이름을 말했거나, Typefly가 제안한 명령에서 ‘실행’을 눌렀을 때만 읽으며, 읽은 내용은 작업을 위해 사용자의 AI 서비스로 보냅니다.",
+ "NSDownloadsFolderUsageDescription": "무언가를 다운로드하는 작업이 끝나면 Typefly Desk는 새 파일을 해당 작업의 결과물 폴더로 복사합니다(원본은 여기에 그대로 둡니다). 여기의 다른 파일은 사용자가 Typefly에 추가했거나, 질문에서 이름을 말했거나, Typefly가 제안한 명령에서 ‘실행’을 눌렀을 때만 읽으며, 읽은 내용은 작업을 위해 사용자의 AI 서비스로 보냅니다."
+}

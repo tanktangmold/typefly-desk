@@ -31,7 +31,7 @@ let guideLightPurple = NSColor(srgbRed: 150 / 255, green: 130 / 255, blue: 1, al
 final class ScreenGuide: NSObject {
     static let shared = ScreenGuide()
     /// 叫向导的快捷键（界面上、说明里都这么写）；⌃⌥G 还留着备用（0.9.12；和 Windows 0.6.7 的双击 Ctrl 一样）
-    static let hotKeyLabel = "双击 Control"
+    static var hotKeyLabel: String { String(localized: "双击 Control") }
     private static let maxSteps = 12
     /// 「一起做」「帮我做」：每做这么多步交接一次（AI 看一眼：在往前走就自己接着做，不问你；真卡住了才停）
     private static let maxStepsAuto = 25
@@ -61,9 +61,9 @@ final class ScreenGuide: NSObject {
             if modeOverride != nil { modeOverride = newValue } else { UserDefaults.standard.set(newValue.rawValue, forKey: "mode") }
         }
     }
-    /// 按做法做的那一次：「帮我做」（不改你选的做法；中途换了做法就按换的）
+    /// 用技能做的那一次：「帮我做」（不改你选的做法；中途换了做法就按换的）
     static var recipeMode: GuideMode?
-    /// 做完给不给「存成做法」（老的自测关掉它，和以前一样；新的自测打开）
+    /// 做完给不给「存成技能」（老的自测关掉它，和以前一样；新的自测打开）
     static var offerRecipes = true
     /// 选过的做法；没选过（或者存的不对）就按以前的「自动帮我点」
     static func mode(stored: Int?, autoClick: Bool?) -> GuideMode {
@@ -294,9 +294,9 @@ final class ScreenGuide: NSObject {
     private var answering: Bool { awaitingPlan || asking != nil }
 
     // 做法、成果、定时（Recipes.swift、Outputs.swift、Schedule.swift；规格 guide-recipes-schedule-spec.md，和 Windows 版一样）
-    /// 做的时候记下的每一步（结果上点「存成做法」时交给 AI 整理）
+    /// 做的时候记下的每一步（结果上点「存成技能」时交给 AI 整理）
     private var drafts: [RecipeStep] = []
-    /// 每一步什么时候记下的、是不是向导自己做的（「指给我看」「一起做」存成做法时和你自己做的合起来按时间排）
+    /// 每一步什么时候记下的、是不是向导自己做的（「指给我看」「一起做」存成技能时和你自己做的合起来按时间排）
     private var draftAt: [(at: Date, auto: Bool)] = []
     /// 「指给我看」「一起做」：悄悄记下你自己真的做了哪些（看我做的记录器，不摆横条）
     private var userRec: WatchRecorder?
@@ -322,18 +322,18 @@ final class ScreenGuide: NSObject {
     private var savedRecipe: GuideRecipe?
     /// 正摆着的到时间的卡片（定时那一项）
     private var dueItem: ScheduleItem?
-    /// 这个任务开始时的窗口、标题、网页的网址（存成做法时记下：下次照着做从这里开始）
+    /// 这个任务开始时的窗口、标题、网页的网址（存成技能时记下：下次照着做从这里开始）
     private var startWindow: TaskWindow?
     private var startTitle = ""
     private var startURL: String?
     /// 正在整理成做法（问 AI）
     private var savingRecipe = false
-    /// 结果卡片：能不能「存成做法」、上面的话、自己检查的那一行、还在检查
+    /// 结果卡片：能不能「存成技能」、上面的话、自己检查的那一行、还在检查
     private var canSaveRecipe = false
     private var resultShown = ""
     private var scoreLine = ""
     private var checkingScore = false
-    /// 「一起做」做完、在等自己检查的分数（够分就摆「存成做法」，不够照旧过一会儿自己关）
+    /// 「一起做」做完、在等自己检查的分数（够分就摆「存成技能」，不够照旧过一会儿自己关）
     private var togetherWaiting = false
     private var finishedAt = Date.distantPast
 
@@ -564,7 +564,7 @@ final class ScreenGuide: NSObject {
             startingVoice = true
             start()
             startingVoice = false
-            NaturalVoice.shared.warmUp(Speaker.readyPhrases)
+            Speaker.shared.warmUp()
         }
         panel.showListening(String(localized: "在听…"), clear: false)
         buddy.state = .listening
@@ -894,7 +894,7 @@ final class ScreenGuide: NSObject {
             recipePending = nil
             logSkipped(p.recipe, values: p.values, scheduleID: id)
         }
-        // 按做法做的这一次还没记下（没做完就关了）：运行记录.md 记一行（在自己检查的等检查完再记）
+        // 用技能做的这一次还没记下（没做完就关了）：运行记录.md 记一行（在自己检查的等检查完再记）
         if let run = recipeRun, !run.finished, record?.pending != true {
             closeRecipe(run, outputs: outputs, result: finished ? String(localized: "做完了")
                             : run.failed.isEmpty ? String(localized: "向导关掉了，没做完") : String(localized: "\(run.failed)，没做完"), score: -1,
@@ -1274,7 +1274,7 @@ final class ScreenGuide: NSObject {
         if let run = recipeRun, !run.finished,
            closeRecipe(run, outputs: outputs, result: run.failed.isEmpty ? String(localized: "你点了结束，没做完") : String(localized: "\(run.failed)，没做完"),
                        score: -1, ok: run.failed.isEmpty ? nil : false) {
-            summary += "\n\n" + String(localized: "这个定时连着 3 次没做成，先停下了：在「我的做法」里可以接着定时。")
+            summary += "\n\n" + String(localized: "这个定时任务连着 3 次没做成，先停下了：在「我的技能」里可以恢复定时任务。")
         }
         stopWork()
         if askWhy, let rec {
@@ -1507,7 +1507,7 @@ final class ScreenGuide: NSObject {
         rec.goal = TaskRecord.mask("", q)
         record = rec
         historyAtStep = 0
-        // 「指给我看」「一起做」：悄悄记下你自己真的做了哪些（存成做法时按你做的存；和 Windows 0.6.3 一样）
+        // 「指给我看」「一起做」：悄悄记下你自己真的做了哪些（存成技能时按你做的存；和 Windows 0.6.3 一样）
         startUserRec(mode: mode)
         if let hook = Self.onAskForTest { hook(q); return }
         plan = nil
@@ -2081,7 +2081,7 @@ final class ScreenGuide: NSObject {
         panel.quietRun = false
         guideLog.notice("goal done: \(did.count) steps, \(self.changes.count) changes listed")
         if let run = recipeRun {
-            out += "\n\n" + String(localized: "按做法「\(run.recipe.name)」：照着做了 \(run.local) 步，问了 AI \(run.asked) 次。")
+            out += "\n\n" + String(localized: "用技能「\(run.recipe.name)」：照着做了 \(run.local) 步，问了 AI \(run.asked) 次。")
         }
         finishedAt = Date()
         resultShown = out
@@ -2108,7 +2108,7 @@ final class ScreenGuide: NSObject {
         showResultCard()
     }
 
-    /// 结果卡片：做了什么、成果（文件、「打开文件夹」）、自己检查的分数；够分的能「存成做法」。together：「一起做」的（「好了 ✓」）
+    /// 结果卡片：做了什么、成果（文件、「打开文件夹」）、自己检查的分数；够分的能「存成技能」。together：「一起做」的（「好了 ✓」）
     private func showResultCard(together: Bool = false) {
         var text = resultShown
         if let list = outputs?.listText() { text += "\n\n" + list }
@@ -2119,7 +2119,7 @@ final class ScreenGuide: NSObject {
             actions.append(.init(title: String(localized: "一起看"), primary: true) { [weak self] in self?.lookTogether() })
         }
         if canSaveRecipe && !savingRecipe {
-            actions.append(.init(title: String(localized: "存成做法"), primary: actions.isEmpty) { [weak self] in self?.saveAsRecipe() })
+            actions.append(.init(title: String(localized: "存成技能"), primary: actions.isEmpty) { [weak self] in self?.saveAsRecipe() })
         }
         if let o = outputs, !o.files.isEmpty {
             actions.append(.init(title: String(localized: "打开文件夹")) { NSWorkspace.shared.open(o.folder) })
@@ -2963,7 +2963,7 @@ final class ScreenGuide: NSObject {
             finishedAt = Date()
             stopUserRec(keep: true)
             panel.setRun(canPause: false, step: 0, max: 0)
-            // 「一起做」这样做完（最后一步只说一句）：也自己检查一下，分数只记下来（Windows 0.5.2 这里没检查）；够分摆「存成做法」
+            // 「一起做」这样做完（最后一步只说一句）：也自己检查一下，分数只记下来（Windows 0.5.2 这里没检查）；够分摆「存成技能」
             if Self.autoWanted && !goal.isEmpty && !doneSays.isEmpty {
                 if togetherOffer(step.say, closeAfter: nil) { return }
                 scoreAndRecord(nil)
@@ -4172,7 +4172,7 @@ final class ScreenGuide: NSObject {
                          + "Write it simpler: " + LiveSteps.commandRules + " "
                          + "or do it on the screen instead." + (Asked.has("install") ? " " + Asked.installHow : ""), evenSensitive: true) { return }
         panel.showCommand(number: number, say: step.say, command: step.command, canRun: blocked == nil,
-                          note: note ?? blocked.map { String(localized: "（这条命令会\($0)，向导不运行。要做的话你自己判断）") },
+                          note: note ?? blocked.map { String(localized: "（这条命令会\(Bundle.main.localizedString(forKey: $0, value: $0, table: nil))，向导不运行。要做的话你自己判断）") },
                           yours: Self.autoWanted)
         if let yes = Self.autoRun, note == nil, blocked == nil {
             later(1.0) { [weak self] in if yes { self?.runCommand() } else { self?.end() } }
@@ -4539,12 +4539,12 @@ final class ScreenGuide: NSObject {
         finishedAt = Date()
         stopUserRec(keep: true)
         panel.setRun(canPause: false, step: 0, max: 0)
-        // 「一起做」做完：也自己检查一下（分数只记下来，不挡你）；做了两步以上的等检查完，够分就摆「存成做法」（不够照旧过一会儿自己关）
+        // 「一起做」做完：也自己检查一下（分数只记下来，不挡你）；做了两步以上的等检查完，够分就摆「存成技能」（不够照旧过一会儿自己关）
         if Self.autoWanted && !goal.isEmpty && !doneSays.isEmpty {
             if togetherOffer(text, closeAfter: seconds) { return }
             scoreAndRecord(nil)
         }
-        // 「指给我看」做完、你跟着做了两步以上：也能「存成做法」
+        // 「指给我看」做完、你跟着做了两步以上：也能「存成技能」
         if pointOffer(text) { return }
         panel.showMessage(text, kind: .done)
         // 用嘴说的：不自己关，接着等你的下一句
@@ -4552,7 +4552,7 @@ final class ScreenGuide: NSObject {
         later(seconds) { [weak self] in self?.end() }
     }
 
-    /// 「一起做」做完、做了两步以上：摆「好了 ✓ 自己检查中…」，检查完够分（或者检查不了）就摆「存成做法」
+    /// 「一起做」做完、做了两步以上：摆「好了 ✓ 自己检查中…」，检查完够分（或者检查不了）就摆「存成技能」
     private var togetherCloseAfter: Double?
     private func togetherOffer(_ text: String, closeAfter: Double?) -> Bool {
         guard Self.offerRecipes, Self.mode == .together, recordedSteps >= 2, recipeRun == nil else { return false }
@@ -4986,7 +4986,7 @@ final class ScreenGuide: NSObject {
             } catch {
                 guideLog.notice("self-check: not done (\(error.localizedDescription, privacy: .public))")
             }
-            // 结果卡片：分数摆上去；做了 2 步以上、够分（检查不了也算，和 Windows 一样）的能「存成做法」
+            // 结果卡片：分数摆上去；做了 2 步以上、够分（检查不了也算，和 Windows 一样）的能「存成技能」
             if let self, self.active, self.record === rec, self.finished {
                 self.checkingScore = false
                 let s = scored?.score ?? -1
@@ -5009,7 +5009,7 @@ final class ScreenGuide: NSObject {
                 let ok = scored.map { $0.score >= 70 } ?? true
                 let stopped = self?.closeRecipe(run, outputs: outs, result: String(localized: "做完了"), score: scored?.score ?? -1, ok: ok) ?? false
                 if stopped, let self, self.active, self.record === rec, self.finished {
-                    self.scoreLine += "\n\n" + String(localized: "这个定时连着 3 次没做成，先停下了：在「我的做法」里可以接着定时。")
+                    self.scoreLine += "\n\n" + String(localized: "这个定时任务连着 3 次没做成，先停下了：在「我的技能」里可以恢复定时任务。")
                     self.showResultCard()
                 }
             }
@@ -5027,7 +5027,7 @@ final class ScreenGuide: NSObject {
     }
 
     /// 开发模式：你点了「为什么停」。自己不想做了、跳过：不写建议；它做错了、太慢了：AI 写一张改进建议（原因写在里面）。
-    /// 停下的任务不存记录（0.9.18 起「做过的事」里只有做成的；rec.save 这里只是记一笔「没存」）
+    /// 停下的任务不存记录（0.9.18 起「历史记录」里只有做成的；rec.save 这里只是记一笔「没存」）
     private func whyStopped(_ why: String) {
         guard let rec = askingWhy else { return }
         askingWhy = nil
@@ -5237,7 +5237,7 @@ final class ScreenGuide: NSObject {
         default:
             panel.showMessage((error as? LocalizedError)?.errorDescription ?? error.localizedDescription, kind: .error)
             // 还没接上 AI：直接把设置打开，不用自己找
-            if !DeskAI.ready, !HostAI.blockedForTest, !GuidePanel.quiet { DispatchQueue.main.async { DeskSettings.shared.show() } }
+            if !DeskAI.ready, !HostAI.blockedForTest, !GuidePanel.quiet { DispatchQueue.main.async { DeskSettings.shared.show(page: .ai) } }
         }
     }
 
@@ -5291,7 +5291,7 @@ final class ScreenGuide: NSObject {
 
     // MARK: 做法、成果、定时（和 Windows 0.6 一样的做法文件、一样的定时单子）
 
-    /// 做的时候记下这一步（存成做法时交给 AI 整理；和 Windows 任务记录里的一步一样）：种类（Windows 的名字）、说的话、
+    /// 做的时候记下这一步（存成技能时交给 AI 整理；和 Windows 任务记录里的一步一样）：种类（Windows 的名字）、说的话、
     /// 控件的种类和名字、在窗口里的位置、打的字 / 选的项（密码、验证码、卡号这类记成 •••）、只改哪一段
     private func noteDraft(_ step: GuideStep, byUser: Bool = false) {
         guard step.scroll == nil, step.kind != .ask else { return }
@@ -5693,7 +5693,7 @@ final class ScreenGuide: NSObject {
                              window: ownWindow, working: !paused)
     }
 
-    // MARK: 看我做（和 Windows 0.6.3 一样）：你自己做一遍，向导记下每一步，存成做法
+    // MARK: 看我做（和 Windows 0.6.3 一样）：你自己做一遍，向导记下每一步，存成技能
 
     private var watching: WatchRecorder?
     private var watchBar: WatchBar?
@@ -5716,7 +5716,7 @@ final class ScreenGuide: NSObject {
         return !goal.isEmpty && !finished
     }
 
-    /// 「看我做」：提问框收起来，最上面一条「正在记」；你自己做一遍，点「停止」后看一眼、存成做法
+    /// 「看我做」：提问框收起来，最上面一条「正在记」；你自己做一遍，点「停止」后看一眼、存成技能
     func startWatching() {
         guard watching == nil, !watchStopping else { return }
         if busyForWatch {
@@ -5740,7 +5740,7 @@ final class ScreenGuide: NSObject {
         Self.onWatchStartedForTest?(bar)
     }
 
-    /// 点了「停止」（save）或「取消」：停下；记下了步骤就摆确认窗口，存好了打开「我的做法」
+    /// 点了「停止」（save）或「取消」：停下；记下了步骤就摆确认窗口，存好了打开「我的技能」
     @MainActor func stopWatching(save: Bool) async {
         guard let rec = watching, !watchStopping else { return }
         watchStopping = true
@@ -5763,7 +5763,7 @@ final class ScreenGuide: NSObject {
         for sep in [" - ", " — ", " – "] { title = title.components(separatedBy: sep).first ?? title }
         title = title.trimmingCharacters(in: .whitespaces)
         let review = WatchReview(actions: rec.actions, now: GuideSchedule.now,
-                                 suggestedName: (1...24).contains(title.count) ? String(localized: "\(title) 的做法") : String(localized: "我的做法"),
+                                 suggestedName: (1...24).contains(title.count) ? String(localized: "\(title) 的技能") : String(localized: "我的技能"),
                                  app: rec.app, window: rec.window, startURL: rec.startURL, bundleID: rec.bundleID)
         review.quietForTest = RecipesWindow.quietForTest && Self.watchSourceForTest != nil
         watchReview = review
@@ -5786,20 +5786,20 @@ final class ScreenGuide: NSObject {
         r.start()
     }
 
-    /// 不记了。keep：做完了、可能要「存成做法」：记下的留着
+    /// 不记了。keep：做完了、可能要「存成技能」：记下的留着
     private func stopUserRec(keep: Bool = false) {
         guard let r = userRec else { return }
         if r.running { Task { @MainActor in await r.stop() } }
         if !keep { userRec = nil }
     }
 
-    /// 存成做法时会有几步：向导记下的；你自己真的做了的话，是向导自己做的那几步加上你做的（和下面合起来的一样）
+    /// 存成技能时会有几步：向导记下的；你自己真的做了的话，是向导自己做的那几步加上你做的（和下面合起来的一样）
     private var recordedSteps: Int {
         guard let u = userRec, !u.actions.isEmpty else { return drafts.count }
         return draftAt.filter(\.auto).count + u.actions.count
     }
 
-    /// 「指给我看」「一起做」存成做法（和 Windows 的 Merge 一样）：向导自己做的步骤 + 你自己真的做的，按时间排。
+    /// 「指给我看」「一起做」存成技能（和 Windows 的 Merge 一样）：向导自己做的步骤 + 你自己真的做的，按时间排。
     /// 你点的和向导指的不一样时，存你做的
     static func merge(drafts: [RecipeStep], at: [(at: Date, auto: Bool)], user: [WatchAction]) -> [RecipeStep] {
         var all: [(at: Date, n: Int, step: RecipeStep)] = []
@@ -5808,7 +5808,7 @@ final class ScreenGuide: NSObject {
         return all.sorted { $0.at != $1.at ? $0.at < $1.at : $0.n < $1.n }.map(\.step)
     }
 
-    /// 「指给我看」做完、你跟着做了两步以上：也摆「存成做法」（不检查分数，和 Windows 0.6.3 一样）
+    /// 「指给我看」做完、你跟着做了两步以上：也摆「存成技能」（不检查分数，和 Windows 0.6.3 一样）
     private func pointOffer(_ text: String) -> Bool {
         guard Self.offerRecipes, Self.mode == .point, !goal.isEmpty, recipeRun == nil, recordedSteps >= 2 else { return false }
         resultShown = text
@@ -5832,9 +5832,9 @@ final class ScreenGuide: NSObject {
         return norm(a).caseInsensitiveCompare(norm(b)) == .orderedSame
     }
 
-    // MARK: 存成做法、改名
+    // MARK: 存成技能、改名
 
-    /// 「存成做法」：一次 AI（不发截图）把做过的步骤整理成做法（名字、参数、哪几步要每次看屏幕），存进「文稿 › Typefly 做法」
+    /// 「存成技能」：一次 AI（不发截图）把做过的步骤整理成做法（名字、参数、哪几步要每次看屏幕），存进「文稿 › Typefly 做法」
     private func saveAsRecipe() {
         guard !savingRecipe, recordedSteps > 0, finished, active else { return }
         savingRecipe = true
@@ -5848,7 +5848,7 @@ final class ScreenGuide: NSObject {
         let bundle = w.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.bundleIdentifier } ?? ""
         let title = String((startWindow != nil ? startTitle : (w.map { WindowList.title($0.id) } ?? "")).prefix(80))
         let url = startURL ?? ""
-        panel.showBusy(String(localized: "正在存成做法…（起名字、找出每次会变的部分，比如月份）"))
+        panel.showBusy(String(localized: "正在存成技能…（起名字、找出每次会变的部分，比如月份）"))
         guideLog.notice("recipe: saving (\(drafts.count) recorded steps, \(user?.actions.count ?? 0) of yours)")
         Task { @MainActor [weak self] in
             // 「指给我看」「一起做」：按你真的做的存（向导自己做的那几步照样留着；和 Windows 的 Merge 一样）
@@ -5872,36 +5872,36 @@ final class ScreenGuide: NSObject {
                 guard let self, self.active, self.finished else { return }
                 self.savingRecipe = false
                 self.canSaveRecipe = true
-                self.scoreLine += "\n\n" + String(localized: "存不成做法：\(error.localizedDescription)")
+                self.scoreLine += "\n\n" + String(localized: "存不成技能：\(error.localizedDescription)")
                 self.showResultCard()
             }
         }
     }
 
-    /// 存好了（和 Windows 一样的话）：名字、每次会变的、今天跑的话用什么；改名 / 我的做法 / 打开文件夹
+    /// 存好了（和 Windows 一样的话）：名字、每次会变的、今天跑的话用什么；改名 / 我的技能 / 打开文件夹
     private func showSavedRecipe(_ r: GuideRecipe, renamed: Bool = false) {
         var text: String
         if renamed {
-            text = String(localized: "做法改名为「\(r.name)」。在「我的做法」里可以再跑、设定时。")
+            text = String(localized: "技能改名为「\(r.name)」。在「我的技能」里可以再跑、设定时。")
         } else {
-            text = String(localized: "已存成做法「\(r.name)」（\(r.steps.count) 步）。")
+            text = String(localized: "已存成技能「\(r.name)」（\(r.steps.count) 步）。")
             if !r.params.isEmpty {
                 text += "\n" + String(localized: "每次会变的：") + r.params.map { "\($0.name) = \(RecipeRules.describe($0.rule))" }
                     .joined(separator: String(localized: "，"))
                 text += "\n" + String(localized: "今天跑的话：") + r.valuesText(r.values(now: GuideSchedule.now))
             }
-            text += "\n\n" + String(localized: "在「我的做法」里可以再跑、设定时。文件夹里有说明、运行记录和每次的成果。")
+            text += "\n\n" + String(localized: "在「我的技能」里可以再跑、设定时任务。文件夹里有说明、运行记录和每次的成果。")
         }
         panel.showCard(text, pill: String(localized: "存好了 ✓"), kind: .done, actions: [
             .init(title: String(localized: "改名")) { [weak self] in self?.startRename(r) },
-            .init(title: String(localized: "我的做法")) { [weak self] in self?.openRecipes() },
+            .init(title: String(localized: "我的技能")) { [weak self] in self?.openRecipes() },
             .init(title: String(localized: "打开文件夹")) { NSWorkspace.shared.open(r.folder) },
         ], close: true)
     }
 
     private func startRename(_ r: GuideRecipe) {
         renaming = r
-        panel.showCard(String(localized: "给做法「\(r.name)」改个名字：在上面的框里打新名字，按回车。"), pill: String(localized: "改名"), actions: [
+        panel.showCard(String(localized: "给技能「\(r.name)」改个名字：在上面的框里打新名字，按回车。"), pill: String(localized: "改名"), actions: [
             .init(title: String(localized: "不改了")) { [weak self] in
                 guard let self else { return }
                 self.renaming = nil
@@ -5926,7 +5926,7 @@ final class ScreenGuide: NSObject {
         }
     }
 
-    /// 「做过的事」：提问框收起来，打开那个窗口
+    /// 「历史记录」：提问框收起来，打开那个窗口
     func openHistory() {
         if active { end() }
         TaskHistoryWindow.shared.show()
@@ -5934,7 +5934,7 @@ final class ScreenGuide: NSObject {
 
     // MARK: 照着做法做
 
-    /// 「我的做法」：提问框收起来，打开那个窗口
+    /// 「我的技能」：提问框收起来，打开那个窗口
     func openRecipes() {
         guideLog.notice("my recipes: opened")
         if active { end() }
@@ -5958,7 +5958,7 @@ final class ScreenGuide: NSObject {
         }
         recipePending = run
         recipeAnswering = !asks.isEmpty
-        var text = scheduleID != nil ? String(localized: "⏰ 到时间了：按做法「\(r.name)」做。") : String(localized: "按做法「\(r.name)」做")
+        var text = scheduleID != nil ? String(localized: "⏰ 到时间了：用技能「\(r.name)」做。") : String(localized: "用技能「\(r.name)」做")
         if !r.params.isEmpty { text += "\n" + String(localized: "这次用：") + r.valuesText(run.values) }
         if scheduleID != nil { text += "\n" + Self.dueSkipLine }
         text += "\n\n" + String(localized: "计划：")
@@ -6013,7 +6013,7 @@ final class ScreenGuide: NSObject {
         panel.setFieldPrompt(nil)
         guideLog.notice("recipe: revise the request")
         panel.editRequest(GuideRecipe.fill(p.recipe.goal, p.values),
-                          message: String(localized: "改一下这次要做的事，按回车照着做法「\(p.recipe.name)」做。"))
+                          message: String(localized: "改一下这次要做的事，按回车用技能「\(p.recipe.name)」做。"))
     }
 
     /// 你的回答 → 参数：一个问题就是整句；好几个按「，」分开，按顺序
@@ -6037,7 +6037,7 @@ final class ScreenGuide: NSObject {
         let pv = r.valuesShort(run.values)
         syncModeUI(running: true)
         panel.setRun(canPause: true, step: 1, max: runMax())
-        panel.runQuietly(String(localized: "按做法「\(r.name)」做") + (pv.isEmpty ? "" : "（\(pv)）") + "\n"
+        panel.runQuietly(String(localized: "用技能「\(r.name)」做") + (pv.isEmpty ? "" : "（\(pv)）") + "\n"
                          + String(localized: "开始做了…做完告诉你结果，要你决定的时候会叫你。")
                          + (run.scheduleID == nil ? "" : "\n" + Self.dueSkipLine))
         task?.cancel()
@@ -6166,15 +6166,15 @@ final class ScreenGuide: NSObject {
             return
         }
         guard let r = GuideRecipe.named(item.recipe) else {
-            panel.showCard(String(localized: "⏰ 到时间了：按做法「\(item.recipe)」做。可是这个做法找不到了（删了、或者改了名字），这次先跳过。"),
+            panel.showCard(String(localized: "⏰ 到时间了：用技能「\(item.recipe)」做。可是这个技能找不到了（删了、或者改了名字），这次先跳过。"),
                            pill: String(localized: "提醒"), actions: [
                                .init(title: String(localized: "知道了"), primary: true) { [weak self] in self?.dueAnswered(.skip) },
-                               .init(title: String(localized: "我的做法")) { [weak self] in self?.dueAnswered(.skip); self?.openRecipes() },
+                               .init(title: String(localized: "我的技能")) { [weak self] in self?.dueAnswered(.skip); self?.openRecipes() },
                            ])
             return
         }
         let pv = r.valuesShort(r.values(now: GuideSchedule.now))
-        panel.showCard(String(localized: "⏰ 到时间了：按做法「\(r.name)」做") + (pv.isEmpty ? "" : "（\(pv)）"), pill: String(localized: "定时"), actions: [
+        panel.showCard(String(localized: "⏰ 到时间了：用技能「\(r.name)」做") + (pv.isEmpty ? "" : "（\(pv)）"), pill: String(localized: "定时任务"), actions: [
             .init(title: String(localized: "开始做"), primary: true) { [weak self] in self?.dueStart(r) },
             .init(title: String(localized: "晚点（1 小时）")) { [weak self] in self?.dueAnswered(.later) },
             .init(title: String(localized: "这次跳过")) { [weak self] in self?.dueAnswered(.skip) },
@@ -6562,8 +6562,8 @@ extension ScreenGuide {
         }
     }
 
-    /// 开发用（--recipes-click-test）：「我的做法」窗口和「定时…」「新提醒」框用真的点击走一遍（按下、松开排进 App 的事件队列，和系统送来的
-    /// 点击走同一条路；光标不动）。和你用的时候一样：点提问框上的「我的做法」→ 窗口到前面；「定时…」选每周一 8:30 →「好」；「新提醒」没写提醒什么点
+    /// 开发用（--recipes-click-test）：「我的技能」窗口和「定时任务…」「新提醒」框用真的点击走一遍（按下、松开排进 App 的事件队列，和系统送来的
+    /// 点击走同一条路；光标不动）。和你用的时候一样：点提问框上的「我的技能」→ 窗口到前面；「定时任务…」选每周一 8:30 →「好」；「新提醒」没写提醒什么点
     /// 「好」→ 说哪里不对、框还在 → 写上 →「好」；「取消」。做法、定时单子都在临时的测试文件夹里（不碰你的「文稿」和定时）。
     /// shots：向导自己的窗口（连着上面的框）截成 PNG，放在这个文件夹
     static func recipesClickTest(shots: URL?) {
@@ -6610,24 +6610,24 @@ extension ScreenGuide {
             let shown = await until(3) { win.isShownForTest }
             await wait(0.6)
             let text = win.textForTest
-            check("真的点提问框上的「我的做法」：提问框收起来，窗口到前面，列着做法（参数、运行 / 定时… / 打开文件夹 / 改名 / 删除）",
+            check("真的点提问框上的「我的技能」：提问框收起来，窗口到前面，列着做法（参数、运行 / 定时任务… / 打开文件夹 / 改名 / 删除）",
                   c1 && shown && !g.active && text.contains("点击测试账单")
-                  && text.contains("月份 = 上个月") && text.contains("[运行]") && text.contains("[定时…]") && text.contains("[打开文件夹]")
+                  && text.contains("月份 = 上个月") && text.contains("[运行]") && text.contains("[定时任务…]") && text.contains("[打开文件夹]")
                   && text.contains("[改名]") && text.contains("[删除]") && text.contains("[新提醒]"),
                   "click \(c1) shown \(shown) active \(g.active) app \(NSApp.isActive) / \(text)")
             print("  (app active \(NSApp.isActive), window key \(win.window?.isKeyWindow == true))")
             await shot("1-window")
 
-            let c2 = win.clickForTest("点击测试账单/定时…")
+            let c2 = win.clickForTest("点击测试账单/定时任务…")
             let sheet = await until(3) { win.pickerForTest?.recipe == "点击测试账单" }
             await wait(0.8)
             await shot("2-picker")
-            check("真的点「定时…」：选的框出来（每月 / 每周 / 每天 / 只一次、几号、星期几、时间）", c2 && sheet)
+            check("真的点「定时任务…」：选的框出来（每月 / 每周 / 每天 / 只一次、几号、星期几、时间）", c2 && sheet)
             win.pickerForTest?.setForTest(repeatIndex: 1, weekday: 1, hour: 8, minute: 30)
             await wait(0.4)
             await shot("3-picker-weekly")
             let c3 = win.clickPickerForTest(ok: true)
-            let added = await until(3) { win.textForTest.contains("每周一 08:30 · 跑做法「点击测试账单」") }
+            let added = await until(3) { win.textForTest.contains("每周一 08:30 · 用技能「点击测试账单」") }
             check("选每周一 8:30，真的点「好」：加进定时单子，窗口里列出来",
                   c3 && added && GuideSchedule.shared.items.contains { $0.recipe == "点击测试账单" && $0.repeatKind == "weekly" && $0.weekday == 1 },
                   "click \(c3) / \(win.statusForTest) / \(win.textForTest)")
@@ -7438,7 +7438,7 @@ extension ScreenGuide {
             previewWanted = false
             // 面板拖到哪、做事的时候默认怎么放：只记在测试里（不读、不改你的设置；第 26 组专门测）
             PanelPrefs.testStore = [:]
-            // 做法的「存成做法」只在第 23 组测（前面的结果卡片和以前一样）
+            // 做法的「存成技能」只在第 23 组测（前面的结果卡片和以前一样）
             offerRecipes = false
             GuideScorer.fakeForTest = .some(TaskScore(score: 95, reason: "（测试）都对上了。", missing: ""))
             GuideCheckpoint.fakeForTest = []
@@ -8612,8 +8612,8 @@ extension ScreenGuide {
             let before19b = scored.count
             _ = await clickThen(g.panel.endOnScreen, 3) { line.contains("已结束：") }
             g.end()
-            // 0.9.18 起只存做成的（「做过的事」里只有做成的）：结束、关掉的不存
-            check("结束、关掉的任务不存（「做过的事」里只有做成的）", scored.count == before19b
+            // 0.9.18 起只存做成的（「历史记录」里只有做成的）：结束、关掉的不存
+            check("结束、关掉的任务不存（「历史记录」里只有做成的）", scored.count == before19b
                   && !((try? String(contentsOf: TaskRecord().file, encoding: .utf8)) ?? "").contains("\"end\":\"user-ended\""), "")
             // 开发模式（guide-dev-mode 这个文件在）
             try? GuideData.write(Data(), to: GuideData.folder.appendingPathComponent("guide-dev-mode"))
@@ -8835,7 +8835,7 @@ extension ScreenGuide {
             itemsForTest = nil
 
             // 23. 做法、成果、定时（和 Windows 0.6 一样的做法文件、一样的定时单子）：参数的规则、做法存取改名、写 xlsx / docx / csv、
-            // 抄下载的文件、定时的下一次和到时间的卡片、「一起做」做完存成做法、照着做法做（对得上的不问 AI）、对不上的让 AI 做完自己修好
+            // 抄下载的文件、定时的下一次和到时间的卡片、「一起做」做完存成技能、照着做法做（对得上的不问 AI）、对不上的让 AI 做完自己修好
             offerRecipes = true
             RecipesWindow.quietForTest = true
             GuideSchedule.shared.load()
@@ -9001,7 +9001,7 @@ extension ScreenGuide {
                   && out23.files.count == 5 && out23.listText()?.hasPrefix("成果（5 个文件，在「成果23」文件夹里）：") == true,
                   "\(xlsxCheck23) / \(docText23.prefix(80)) / \(again23?.lastPathComponent ?? "-") / \(sh23?.lastPathComponent ?? "-")")
 
-            // 抄下载的文件：开始前就有的不抄；还在下载的等它下完；空的、~$ 开头的不抄；按做法的文件名起名；原来的留在「下载」里
+            // 抄下载的文件：开始前就有的不抄；还在下载的等它下完；空的、~$ 开头的不抄；用技能的文件名起名；原来的留在「下载」里
             let dl23 = GuideFolders.downloads
             try? FileManager.default.createDirectory(at: dl23, withIntermediateDirectories: true)
             try? Data("old".utf8).write(to: dl23.appendingPathComponent("old.pdf"))
@@ -9017,7 +9017,7 @@ extension ScreenGuide {
                 try? FileManager.default.moveItem(at: dl23.appendingPathComponent("more.pdf.crdownload"), to: dl23.appendingPathComponent("more.pdf"))
             }
             let got23 = await get23b.collectDownloads(wait: 6)
-            check("下载的文件抄进成果：开始前就有的不抄，还在下载的等下完，空的、~$ 的不抄，按做法起名（两个加 _1 _2），原来的还在「下载」里",
+            check("下载的文件抄进成果：开始前就有的不抄，还在下载的等下完，空的、~$ 的不抄，用技能起名（两个加 _1 _2），原来的还在「下载」里",
                   got23.map(\.lastPathComponent) == ["账单_2026年11月_1.pdf", "账单_2026年11月_2.pdf"]
                   && FileManager.default.fileExists(atPath: dl23.appendingPathComponent("statement.pdf").path),
                   got23.map(\.lastPathComponent).joined(separator: ", "))
@@ -9038,7 +9038,7 @@ extension ScreenGuide {
             let pickedRun23 = try? ScheduleItem.picked(recipe: "下载账单", title: "x", repeatIndex: 0, day: 31, weekday: 1, date: Date(), hour: 9, minute: 0,
                                                        now: at23(2026, 12, 12, 10))
             check("定时的下一次：每月 31 号 = 2 月 28 号、再下一次 3 月 31 号；每周一（1）、周日（7）；每天；「9点半」「21：05」认得出；"
-                  + "写法和 Windows 一样（每月最后一天 09:00 · 跑做法「…」）；「定时…」「新提醒」框里选的：没写提醒什么、时间过了说哪里不对",
+                  + "写法和 Windows 一样（每月最后一天 09:00 · 用技能「…」）；「定时任务…」「新提醒」框里选的：没写提醒什么、时间过了说哪里不对",
                   monthEnd23.nextTime(after: at23(2027, 2, 1)) == at23(2027, 2, 28, 9) && monthEnd23.nextTime(after: at23(2027, 2, 28, 9)) == at23(2027, 3, 31, 9)
                   && monday23.nextTime(after: at23(2026, 12, 12)) == at23(2026, 12, 14, 8, 30) && sunday23.nextTime(after: at23(2026, 12, 12)) == at23(2026, 12, 13, 8, 30)
                   && daily23.nextTime(after: at23(2026, 12, 12, 10)) == at23(2026, 12, 13, 9)
@@ -9046,7 +9046,7 @@ extension ScreenGuide {
                   && monthEnd23.whenText == "每月最后一天 09:00" && monday23.whenText == "每周一 08:30" && sunday23.whenText == "每周日 08:30"
                   && friday23?.describe == "每周五 17:00 · 提醒：交周报" && friday23?.next == at23(2026, 12, 18, 17)
                   && pickErrors23 == ["写一下提醒什么。", "这个时间已经过了。"]
-                  && pickedRun23?.describe == "每月最后一天 09:00 · 跑做法「下载账单」" && pickedRun23?.title == "" && pickedRun23?.next == at23(2026, 12, 31, 9),
+                  && pickedRun23?.describe == "每月最后一天 09:00 · 用技能「下载账单」" && pickedRun23?.title == "" && pickedRun23?.next == at23(2026, 12, 31, 9),
                   "\(monthEnd23.whenText) / \(friday23?.describe ?? "-") / \(pickErrors23) / \(pickedRun23?.describe ?? "-")")
             let sched23 = GuideSchedule.shared
             var due23: [ScheduleItem] = []
@@ -9097,7 +9097,7 @@ extension ScreenGuide {
                   && ScheduleMaker.user(sentence: "s", recipes: ["a", "b"], now: at23(2026, 12, 12)) == "Sentence: s\nNow: 2026-12-12 10:00 (Saturday)\nSaved recipes: a / b",
                   "\(madeItem23?.describe ?? "-") / \(noWhen23) / \(past23)")
 
-            // 「一起做」做完：结果上有「存成做法」；点了整理成做法（一次 AI，假的），能改名
+            // 「一起做」做完：结果上有「存成技能」；点了整理成做法（一次 AI，假的），能改名
             func item23(_ id: Int, _ kind: String, _ name: String, _ y: CGFloat, _ state: String = "") -> ScreenItem {
                 ScreenItem(id: id, kind: kind, name: name, frame: CGRect(x: 160, y: WindowList.mainHeight - 380 + y, width: 160, height: 24), state: state)
             }
@@ -9115,27 +9115,27 @@ extension ScreenGuide {
                 "params": [["name": "月份", "rule": "last_month", "format": "yyyy年M月", "example": "2026年11月"]],
                 "steps": [n23(1, "点「账单」", "账单"), n23(2, "点「{月份}」那一行", "{月份}", needsAI: true), n23(3, "点「下载」", "下载")]]
             await ask("下载 2026年11月 的账单", .together, click23 + [step("（测试）下载好了", "open", done: true)])
-            let offered23 = await until(12) { line.contains("[存成做法 关闭]") }
-            check("「一起做」做完、自己检查够分：卡片留着，上面有「存成做法」（3 步都记下了，种类用 Windows 的名字）", offered23 && g.drafts.count == 3
+            let offered23 = await until(12) { line.contains("[存成技能 关闭]") }
+            check("「一起做」做完、自己检查够分：卡片留着，上面有「存成技能」（3 步都记下了，种类用 Windows 的名字）", offered23 && g.drafts.count == 3
                   && g.drafts.map(\.targetName) == ["账单", "2026年11月", "下载"] && g.drafts.map(\.kind) == ["Open", "Open", "Open"],
                   "drafts \(g.drafts.map { "\($0.kind) \($0.targetName)" })\n       " + all)
-            g.panel.pressCardForTest("存成做法")
-            let saved23b = await until(5) { line.contains("已存成做法「测试账单 B」（3 步）。") }
+            g.panel.pressCardForTest("存成技能")
+            let saved23b = await until(5) { line.contains("已存成技能「测试账单 B」（3 步）。") }
             let savedLine23 = line
             g.panel.pressCardForTest("改名")
             let renameField23 = g.panel.fieldText == "测试账单 B"
             g.panel.setFieldTextForTest("测试账单 C")
             g.panel.pressEnterForTest()
-            let renamedCard23 = await until(3) { line.contains("做法改名为「测试账单 C」") }
+            let renamedCard23 = await until(3) { line.contains("技能改名为「测试账单 C」") }
             let rc23 = GuideRecipe.named("测试账单 C")
-            check("「存成做法」：整理好存起来（每次会变的：月份 = 上个月；今天跑的话：2026年11月），卡片上有「改名」「我的做法」「打开文件夹」；改名在框里打新名字、回车就改",
+            check("「存成技能」：整理好存起来（每次会变的：月份 = 上个月；今天跑的话：2026年11月），卡片上有「改名」「我的技能」「打开文件夹」；改名在框里打新名字、回车就改",
                   saved23b && savedLine23.contains("每次会变的：月份 = 上个月") && savedLine23.contains("今天跑的话：月份 = 2026年11月（上个月）")
-                  && savedLine23.contains("[改名 我的做法 打开文件夹 关闭]") && renameField23 && renamedCard23
+                  && savedLine23.contains("[改名 我的技能 打开文件夹 关闭]") && renameField23 && renamedCard23
                   && rc23?.steps.count == 3 && rc23?.steps[2].targetKind == "button" && rc23?.steps[1].needsAI == true && GuideRecipe.named("测试账单 B") == nil
                   && rc23?.steps[0].relX ?? -1 >= 0,
                   savedLine23 + "\n       " + all)
 
-            // 提问框上的「我的做法」：打开那个窗口（列着做法，「定时…」是选的框，一句话加定时）
+            // 提问框上的「我的技能」：打开那个窗口（列着做法，「定时任务…」是选的框，一句话加定时）
             g.end()
             await wait(0.3)
             g.start()
@@ -9151,13 +9151,13 @@ extension ScreenGuide {
             let confirm23 = await until(3) { RecipesWindow.shared.confirmShownForTest }
             let unsaved23 = !sched23.items.contains { $0.recipe == "测试账单 C" }
             RecipesWindow.shared.pressSaveForTest()
-            let listed23 = await until(2) { RecipesWindow.shared.textForTest.contains("每月 3 号 09:00 · 跑做法「测试账单 C」") }
+            let listed23 = await until(2) { RecipesWindow.shared.textForTest.contains("每月 3 号 09:00 · 用技能「测试账单 C」") }
             let monthly23 = sched23.items.first { $0.recipe == "测试账单 C" }
-            RecipesWindow.shared.pressForTest("测试账单 C/定时…")
+            RecipesWindow.shared.pressForTest("测试账单 C/定时任务…")
             let picker23 = await until(2) { RecipesWindow.shared.pickerForTest?.recipe == "测试账单 C" }
             RecipesWindow.shared.pickerForTest?.setForTest(repeatIndex: 1, weekday: 1, hour: 8, minute: 30)
             RecipesWindow.shared.endPickerForTest(ok: true)
-            let weekly23 = await until(2) { RecipesWindow.shared.textForTest.contains("每周一 08:30 · 跑做法「测试账单 C」") }
+            let weekly23 = await until(2) { RecipesWindow.shared.textForTest.contains("每周一 08:30 · 用技能「测试账单 C」") }
             RecipesWindow.shared.pressForTest("/新提醒")
             _ = await until(2) { RecipesWindow.shared.pickerForTest != nil }
             RecipesWindow.shared.pickerForTest?.setForTest(title: "", repeatIndex: 2, hour: 18, minute: 0)
@@ -9165,9 +9165,9 @@ extension ScreenGuide {
             let retry23 = await until(2) { RecipesWindow.shared.pickerProblemForTest == "写一下提醒什么。" && RecipesWindow.shared.pickerForTest != nil }
             RecipesWindow.shared.endPickerForTest(ok: false)
             _ = await until(2) { RecipesWindow.shared.pickerForTest == nil }
-            check("提问框上有「我的做法」，点了打开窗口：做法一行一行（运行、定时…、打开文件夹、改名、删除）；一句话加定时，先给你看，点「保存」才存；"
-                  + "「定时…」「新提醒」是选的框（不问 AI），没写提醒什么再摆一次",
-                  button23 && win23b && !g.active && text23.contains("测试账单 C") && text23.contains("[运行]") && text23.contains("[定时…]")
+            check("提问框上有「我的技能」，点了打开窗口：做法一行一行（运行、定时任务…、打开文件夹、改名、删除）；一句话加定时，先给你看，点「保存」才存；"
+                  + "「定时任务…」「新提醒」是选的框（不问 AI），没写提醒什么再摆一次",
+                  button23 && win23b && !g.active && text23.contains("测试账单 C") && text23.contains("[运行]") && text23.contains("[定时任务…]")
                   && text23.contains("[删除]") && confirm23 && unsaved23 && listed23 && monthly23?.next == at23(2027, 1, 3, 9) && picker23 && weekly23 && retry23,
                   RecipesWindow.shared.textForTest + " / " + RecipesWindow.shared.statusForTest)
             for it in sched23.items where it.id != monthly23?.id { sched23.remove(it.id) }
@@ -9181,7 +9181,7 @@ extension ScreenGuide {
             GuideBrain.fakeAnswers = [click23[1], step("（测试）都下载好了", "open", done: true)]
             var asked23 = askedForTest, skipped23 = skippedForTest
             g.runRecipe(rc23!)
-            let card23 = await until(3) { line.contains("按做法「测试账单 C」做 / 这次用：月份 = 2026年11月（上个月）") && line.contains("[开始做 改一下]") }
+            let card23 = await until(3) { line.contains("用技能「测试账单 C」做 / 这次用：月份 = 2026年11月（上个月）") && line.contains("[开始做 改一下]") }
             g.panel.pressCardForTest("开始做")
             let watching23 = await until(3) { g.outputs?.watching == true }
             let goalMode23 = mode
@@ -9193,7 +9193,7 @@ extension ScreenGuide {
             check("照着做法做：先摆参数（上个月 = 2026年11月）和步骤；对得上的 2 步在本机做，跟月份走的那步和最后核对问 AI（2 次）；按「帮我做」做",
                   card23 && watching23 && goalMode23 == .goal && ran23 && askedForTest - asked23 == 2 && skippedForTest - skipped23 == 2
                   && GuideBrain.lastFakeMessage.contains("All recipe steps were done"), "asked \(askedForTest - asked23), skipped \(skippedForTest - skipped23)\n       " + all)
-            check("下载的文件抄进做法的「成果 › 时间 参数」文件夹（按做法起名），结果上列出来、有「打开文件夹」；运行记录.md 记一行（和 Windows 一样的写法）",
+            check("下载的文件抄进做法的「成果 › 时间 参数」文件夹（用技能起名），结果上列出来、有「打开文件夹」；运行记录.md 记一行（和 Windows 一样的写法）",
                   copied23?.lastPathComponent == "账单_2026年11月.pdf" && copied23?.path.contains("/测试账单 C/成果/") == true
                   && copied23?.deletingLastPathComponent().lastPathComponent.hasSuffix(" 2026年11月") == true
                   && runLine23.contains("• 账单_2026年11月.pdf") && runLine23.contains("[打开文件夹 关闭]")
@@ -9343,18 +9343,18 @@ extension ScreenGuide {
             sched23.remove(runDue23.id)
             sched23.add(runDue23)
             sched23.check()
-            let runCard23 = await until(3) { line.contains("⏰ 到时间了：按做法「测试账单 C」做（月份 = 2026年11月）")
+            let runCard23 = await until(3) { line.contains("⏰ 到时间了：用技能「测试账单 C」做（月份 = 2026年11月）")
                 && line.contains("[开始做 晚点（1 小时） 这次跳过]") }
             g.panel.pressCardForTest("这次跳过")
             let skippedDue23 = await until(2) { !g.active } && sched23.item(runDue23.id)?.next == at23(2027, 1, 3, 9)
             let skipLog23 = GuideRecipe.named("测试账单 C")?.lastRun ?? ""
-            check("到时间了：提醒「⏰ 提醒：…」知道了 / 10 分钟后；做法「⏰ 到时间了：按做法…做（参数）」开始做 / 晚点 / 这次跳过（运行记录里记「✗ 这次跳过」）",
+            check("到时间了：提醒「⏰ 提醒：…」知道了 / 10 分钟后；做法「⏰ 到时间了：用技能…做（参数）」开始做 / 晚点 / 这次跳过（运行记录里记「✗ 这次跳过」）",
                   remCard23 && snoozedCard23 && runCard23 && skippedDue23 && skipLog23.hasSuffix("✗ 这次跳过；月份 = 2026年11月（上个月）；本机照做 0 步，问 AI 0 次"),
                   skipLog23 + " / " + all)
             sched23.onDue = nil
             sched23.canShow = nil
 
-            // 「帮我做」要一张 Excel 表：AI 写文件的一步（save_file）写进「文稿 › Typefly 成果 › 时间 目标」，结果上列出来；只做了一步的不给「存成做法」
+            // 「帮我做」要一张 Excel 表：AI 写文件的一步（save_file）写进「文稿 › Typefly 成果 › 时间 目标」，结果上列出来；只做了一步的不给「存成技能」
             let rulesFile23 = GuideBrain.systemFor(mode: .goal, window: "\"账单\" (Safari)", goal: "把十一月的账单整理成 Excel 表格", items: [])
             let rulesOpen23 = GuideBrain.systemFor(mode: .together, window: "\"账单\" (Safari)", goal: "打开十一月的账单", items: [])
             let rulesPoint23 = GuideBrain.systemFor(mode: .point, window: "\"账单\" (Safari)", goal: "把十一月的账单整理成 Excel 表格", items: [])
@@ -9369,7 +9369,7 @@ extension ScreenGuide {
             let wrote23 = await until(10) { line.contains("做完了 ✓") && line.contains("• 十一月账单.xlsx") && line.contains("自己检查：95 分") }
             let file23 = g.outputs?.files.first
             check("「写成文件」的规则（和 Windows 0.6.6 一样，Mac 多写了 Numbers、Pages）「一起做」「帮我做」都发，「指给我看」不发；AI 写的 xlsx 进「Typefly 成果 › 时间 目标」，"
-                  + "结果上有「打开文件夹」（只一步，不给「存成做法」）",
+                  + "结果上有「打开文件夹」（只一步，不给「存成技能」）",
                   rulesFile23.contains("  \"save_file\": write the results into a file in the task's output folder")
                   && rulesFile23.contains("Copy the values from the screen or from pages read with read_page exactly; never invent them. "
                                           + "Set target_id, x and y to -1. Never open Excel, Numbers, Word, Pages or another app to type a table or "
@@ -9377,7 +9377,7 @@ extension ScreenGuide {
                   && rulesOpen23.contains("\"save_file\":") && !rulesPoint23.contains("\"save_file\":") && wrote23
                   && file23?.path.contains("/Documents/Typefly 成果/") == true && file23.map { FileManager.default.fileExists(atPath: $0.path) } == true
                   && file23?.deletingLastPathComponent().lastPathComponent.hasSuffix(" 把十一月的账单整理成 Excel") == true
-                  && line.contains("[打开文件夹 关闭]") && !line.contains("存成做法"), all)
+                  && line.contains("[打开文件夹 关闭]") && !line.contains("存成技能"), all)
             g.end()
 
             // 24. 大页面精简着问（和 Windows 0.6.1 一样）：第一眼发完整的；后面只发控件、短的字、有值的、跟目标和最近几步有关的、上一步附近的（图 712）；
@@ -9446,7 +9446,7 @@ extension ScreenGuide {
             g.end()
 
             // 25. 看我做（和 Windows 0.6.3 一样）：你自己做一遍，向导记下每一步（这里用假的控件，不听系统的点击；真的点在 --watch-click-test）；
-            // 猜哪些值会变；确认窗口、存成做法（不问 AI）；「指给我看」「一起做」悄悄记你做的，存成做法时按你做的存；照着做法做时勾选框先看现在的状态
+            // 猜哪些值会变；确认窗口、存成技能（不问 AI）；「指给我看」「一起做」悄悄记你做的，存成技能时按你做的存；照着做法做时勾选框先看现在的状态
             let now25 = at23(2026, 12, 3, 9)
             let g1_25 = WatchRecipe.guess("2026年11月", now: now25), g2_25 = WatchRecipe.guess("2026-12-03", now: now25)
             let g3_25 = WatchRecipe.guess("2026/11/30", now: now25)
@@ -9611,7 +9611,7 @@ extension ScreenGuide {
                   && rec25.window == "AGT-watch-test - 在庫" && rec25.firstWindow?.id == wid,
                   rec25.actions.map { "\($0.targetName) \($0.relX),\($0.relY)" }.joined(separator: " / "))
 
-            // 停下后的确认窗口：日期自己猜成「上个月」；删掉回车那步；在庫选「每次问你」；存成做法（不问 AI）
+            // 停下后的确认窗口：日期自己猜成「上个月」；删掉回车那步；在庫选「每次问你」；存成技能（不问 AI）
             let review25 = WatchReview(actions: rec25.actions, now: now25, suggestedName: "测试做法", app: "TypeflyGuide", window: "AGT-watch-test")
             review25.quietForTest = true
             check("看我做确认窗口：记下了 9 步；「2026年11月」自己猜成「上个月」，16、日本語默认不变",
@@ -9626,7 +9626,7 @@ extension ScreenGuide {
             let saved25 = GuideRecipe.named(name25)
             let json25 = saved25.map { (try? String(contentsOf: $0.folder.appendingPathComponent(GuideRecipe.jsonName), encoding: .utf8)) ?? "" } ?? ""
             let jan25 = saved25?.values(now: at23(2027, 1, 5)) ?? [:]
-            check("看我做存成做法（不问 AI）：月份=上个月（1 月跑是 2026年12月）、在庫每次问、密码那步轮到你、删掉的回车没了、文件里没有密码和卡号",
+            check("看我做存成技能（不问 AI）：月份=上个月（1 月跑是 2026年12月）、在庫每次问、密码那步轮到你、删掉的回车没了、文件里没有密码和卡号",
                   review25.saved != nil && saved25?.steps.count == 8 && saved25?.params.contains { $0.rule == "last_month" } == true
                   && jan25.values.contains("2026年12月") && saved25?.params.contains { $0.rule == "ask" } == true
                   && saved25?.steps.contains { $0.manual && $0.targetName == "パスワード" } == true && saved25?.steps.contains { $0.kind == "Key" } == false
@@ -9640,7 +9640,7 @@ extension ScreenGuide {
                   bar25.statusForTest + " / " + bar25.lastForTest)
             bar25.close()
 
-            // 「一起做」存成做法：向导自己做的留着，你点的跟向导指的不一样时按你做的存（和 Windows 的 Merge 一样）
+            // 「一起做」存成技能：向导自己做的留着，你点的跟向导指的不一样时按你做的存（和 Windows 的 Merge 一样）
             let t25 = Date().addingTimeInterval(-300)
             var fill25 = RecipeStep()
             fill25.kind = "Type"
@@ -9653,12 +9653,12 @@ extension ScreenGuide {
             let merged25 = merge(drafts: [fill25, point25], at: [(t25, true), (t25.addingTimeInterval(10), false)],
                                  user: [WatchAction(kind: "Open", say: "点「保存して閉じる」", targetKind: "button", targetName: "保存して閉じる",
                                                     at: t25.addingTimeInterval(14))])
-            check("一起做存成做法：向导做的「填 15」留着，你点的「保存して閉じる」替掉向导指的「保存」",
+            check("一起做存成技能：向导做的「填 15」留着，你点的「保存して閉じる」替掉向导指的「保存」",
                   merged25.map(\.say) == ["向导填 15", "点「保存して閉じる」"] && merged25.last?.targetName == "保存して閉じる",
                   merged25.map(\.say).joined(separator: " / "))
             check("做法里记的「Enter」和向导按的「Return」是同一个键", sameKey("Enter", "Return") && sameKey("enter", "RETURN") && !sameKey("Tab", "Return"))
 
-            // 提问框上的「看我做」：收起提问框、最上面一条「正在记」；停止后确认窗口（名字按窗口标题起）；存好打开「我的做法」
+            // 提问框上的「看我做」：收起提问框、最上面一条「正在记」；停止后确认窗口（名字按窗口标题起）；存好打开「我的技能」
             let flow25 = FakeWatchSource()
             flow25.window = TaskWindow(id: wid, pid: getpid())
             flow25.windowTitle = "AGT-watch-test - 在庫"
@@ -9691,8 +9691,8 @@ extension ScreenGuide {
             let suggested25 = review25b?.nameForTest ?? ""
             review25b?.saveForTest("看我做流程测试")
             let opened25 = await until(2) { RecipesWindow.shared.isShownForTest }
-            check("提问框上有「看我做」：点了收起提问框、最上面一条「正在记：第 2 步」；停止后摆确认窗口（名字「AGT-watch-test 的做法」），存好打开「我的做法」",
-                  shown25 && started25 && closed25 && barLine25 == "● 正在记：第 2 步" && reviewShown25 && suggested25 == "AGT-watch-test 的做法" && opened25
+            check("提问框上有「看我做」：点了收起提问框、最上面一条「正在记：第 2 步」；停止后摆确认窗口（名字「AGT-watch-test 的技能」），存好打开「我的技能」",
+                  shown25 && started25 && closed25 && barLine25 == "● 正在记：第 2 步" && reviewShown25 && suggested25 == "AGT-watch-test 的技能" && opened25
                   && GuideRecipe.named("看我做流程测试")?.steps.map(\.say) == ["在「在庫」里填「15」", "点「保存」"] && g.watchReviewForTest == nil,
                   "shown \(shown25) started \(started25) closed \(closed25) bar \(barLine25) review \(reviewShown25) name \(suggested25) opened \(opened25)")
             RecipesWindow.shared.hide()
@@ -9716,7 +9716,7 @@ extension ScreenGuide {
             check("看我做：正在做事时不开始，先说一句", busy25 && g.watchingForTest == nil, line)
             g.end()
 
-            // 「一起做」：向导自己做的「更新」留着，你自己点的「保存して閉じる」也记上，存成做法时合起来按时间排
+            // 「一起做」：向导自己做的「更新」留着，你自己点的「保存して閉じる」也记上，存成技能时合起来按时间排
             let tog25 = FakeWatchSource()
             tog25.add("button", "保存して閉じる")
             watchSourceForTest = tog25
@@ -9730,16 +9730,16 @@ extension ScreenGuide {
             let userRec25 = g.userRecForTest
             userRec25?.clicked(at: tog25.point("保存して閉じる"))
             await userRec25?.settleForTest()
-            let offered25 = await until(12) { line.contains("[存成做法 关闭]") }
-            g.panel.pressCardForTest("存成做法")
-            let savedTog25 = await until(5) { line.contains("已存成做法「看我做合并测试」") }
+            let offered25 = await until(12) { line.contains("[存成技能 关闭]") }
+            g.panel.pressCardForTest("存成技能")
+            let savedTog25 = await until(5) { line.contains("已存成技能「看我做合并测试」") }
             let mTog25 = GuideRecipe.named("看我做合并测试")
-            check("「一起做」：你自己点的也记下，存成做法时向导做的「更新」留着、加上你点的「保存して閉じる」（按时间排）",
+            check("「一起做」：你自己点的也记下，存成技能时向导做的「更新」留着、加上你点的「保存して閉じる」（按时间排）",
                   userRec25 != nil && offered25 && savedTog25 && mTog25?.steps.map(\.targetName) == ["更新", "保存して閉じる"],
                   (mTog25?.steps.map(\.say).joined(separator: " / ") ?? "没存上") + "\n       " + all)
             g.end()
 
-            // 「指给我看」：做完、你跟着做了两步，也能「存成做法」（不检查分数），按你真的做的存
+            // 「指给我看」：做完、你跟着做了两步，也能「存成技能」（不检查分数），按你真的做的存
             let pt25 = FakeWatchSource()
             pt25.add("checkbox", "メール通知", toggle: "off")
             pt25.add("button", "保存して閉じる")
@@ -9754,11 +9754,11 @@ extension ScreenGuide {
             pointRec25?.clicked(at: pt25.point("保存して閉じる"))
             await pointRec25?.settleForTest()
             g.panel.pressButtonForTest("下一步")
-            let offeredPoint25 = await until(8) { line.contains("[存成做法 关闭]") }
-            g.panel.pressCardForTest("存成做法")
-            let savedPoint25 = await until(5) { line.contains("已存成做法「看我做指给我看测试」") }
+            let offeredPoint25 = await until(8) { line.contains("[存成技能 关闭]") }
+            g.panel.pressCardForTest("存成技能")
+            let savedPoint25 = await until(5) { line.contains("已存成技能「看我做指给我看测试」") }
             let mPoint25 = GuideRecipe.named("看我做指给我看测试")
-            check("「指给我看」做完、你跟着做了两步：也能「存成做法」（不检查分数），按你真的做的存（勾上メール通知、点保存して閉じる）",
+            check("「指给我看」做完、你跟着做了两步：也能「存成技能」（不检查分数），按你真的做的存（勾上メール通知、点保存して閉じる）",
                   pointed25 && offeredPoint25 && savedPoint25 && mPoint25?.steps.map(\.targetName) == ["メール通知", "保存して閉じる"]
                   && mPoint25?.steps.first?.choose == "on",
                   (mPoint25?.steps.map(\.say).joined(separator: " / ") ?? "没存上") + "\n       " + all)
@@ -9941,7 +9941,7 @@ extension ScreenGuide {
             check("小条在上边时放下来：面板在屏幕上方", g.panel.isVisible && abs(g.panel.frame.maxY - vf26.maxY) < 1 && g.panel.placedForTest == nil,
                   "\(g.panel.frame) in \(vf26)")
             check("右键「—」：收成小条、隐藏（按 ⌃⌥G 叫回来）、做事的时候面板默认（打勾的是现在的）",
-                  g.panel.lookMenuForTest == ["收成小条", "隐藏（双击 Control 叫回来）", "做事的时候面板默认：", "展开", "✓收成小条", "隐藏"],
+                  g.panel.lookMenuForTest == ["收成小条", "隐藏（双击 Control 叫回来）", "设置…", "做事的时候面板默认：", "展开", "✓收成小条", "隐藏"],
                   g.panel.lookMenuForTest.joined(separator: " | "))
             g.panel.pickLookMenuForTest("展开", last: true)
             check("选「做事的时候面板默认：展开」：只改设置，面板不动", PanelPrefs.look == .none && g.panel.isVisible && !g.panel.collapsed, "\(PanelPrefs.look)")
@@ -11746,9 +11746,45 @@ extension ScreenGuide {
         all("说到程序坞", ["点一下最下面那排的第三个图标", "打开程序坞里的微信"]) { SystemBar.saysDock($0) }
         all("叫了名字：后面的话", ["呼叫小飞，帮我查一下明天的天气", "呼叫小菲帮我查一下明天的天气", "嗯，胡椒小飞，帮我查一下明天的天气", "小飞小飞，帮我查一下明天的天气", "嘿小飞帮我查一下明天的天气", "呼叫小飞啊，帮我查一下明天的天气"]) { WakeWord.rest(of: $0) == "帮我查一下明天的天气" }
         all("只叫了名字", ["呼叫小飞", "呼叫晓飞。", "Hey Typefly"]) { WakeWord.rest(of: $0) == "" }
+        check("别的语言叫它", WakeWord.rest(of: "ヘイタイプフライ、在庫を20にして") == "在庫を20にして" && WakeWord.rest(of: "Hey Typefly, cambia el stock a 20") == "cambia el stock a 20"
+              && WakeWord.rest(of: "헤이 타입플라이 재고를 20으로 바꿔줘") == "재고를 20으로 바꿔줘" && WakeWord.rest(of: "Эй тайпфлай, сохрани") == "сохрани", "")
+        all("别的语言的「停」", ["ストップ", "멈춰", "Dừng lại", "หยุด", "Para", "Arrête", "Stopp", "Стоп"]) { TalkWords.command($0) == .stop }
+        all("别的语言的「继续」", ["続けて", "계속", "Tiếp tục", "ทำต่อ", "Sigue", "Continue", "Weiter", "Дальше", "繼續"]) { TalkWords.command($0) == .goOn }
+        all("别的语言的「结束」", ["キャンセル", "끝", "Kết thúc", "ยกเลิก", "Cancela", "Annule", "Beenden", "Отмена", "結束"]) { TalkWords.command($0) == .quit }
+        all("别的语言不是口令", ["Para el stock en 20", "Weiter zur Kasse gehen", "Стоп-кран"]) { TalkWords.command($0) == nil }
         all("没叫它", ["小飞机飞走了", "我昨天呼叫了客服", "帮我叫小李", "小费要给多少", "今天天气不错"]) { WakeWord.rest(of: $0) == nil }
-        all("自然的声音：一句话切成段，第一段短", ["我会打开右上角的控制中心，把声音调小一点。然后保存。"]) { NaturalVoice.pieces($0) == ["我会打开右上角的控制中心，", "把声音调小一点。", "然后保存。"] }
-        check("词典里没有的英文词拆开念，不漏掉", NaturalVoice.readable("打开 GitHub 和 Typefly", words: ["git", "hub", "type", "fly"]) == "打开 git hub 和 type fly", NaturalVoice.readable("打开 GitHub 和 Typefly", words: ["git", "hub", "type", "fly"]))
+        do {
+            // 声音怎么挑：选了的用选的；中文按 月、瀚、彬彬、黎潋（用户 12-18 定：默认「月」）；别的语言跟着男女声挑最好的
+            func v(_ id: String, _ name: String, _ l: String, _ q: Int, _ g: Int) -> VoiceInfo { VoiceInfo(id: id, name: name, language: l, quality: q, gender: g) }
+            let ting = v("c.zh-CN.Tingting", "婷婷", "zh-CN", 1, 2), yue = v("com.apple.voice.premium.zh-CN.Yue", "月（高音质）", "zh-CN", 3, 2)
+            let lilian = v("com.apple.voice.premium.zh-CN.Lilian", "黎潋（高音质）", "zh-CN", 3, 2), han = v("com.apple.voice.enhanced.zh-CN.Han", "瀚（优化音质）", "zh-CN", 2, 1)
+            let limu = v("siri_Li-Mu_zh-CN_compact", "李牧", "zh-CN", 1, 1), meijia = v("c.zh-TW.Meijia", "美嘉", "zh-TW", 1, 2)
+            let sam = v("c.en-US.Samantha", "Samantha", "en-US", 1, 2), ava = v("p.en-US.Ava", "Ava（高音质）", "en-US", 3, 2), daniel = v("c.en-GB.Daniel", "Daniel", "en-GB", 1, 1)
+            let aaron = v("c.en-US.Aaron", "Aaron", "en-US", 1, 1), kyoko = v("c.ja-JP.Kyoko", "Kyoko", "ja-JP", 1, 2), otoya = v("e.ja-JP.Otoya", "Otoya（优化音质）", "ja-JP", 2, 1)
+            let keys = ["zh", "en", "ja"].map { "voice.chosen.\($0)" }, was = keys.map { UserDefaults.standard.string(forKey: $0) }
+            keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+            Voices.mainForTest = "zh-CN"
+            func c(_ n: String, _ ok: Bool, _ d: String = "") { check(n, ok, d) }
+            func with(_ l: [VoiceInfo], _ f: () -> Bool) -> Bool { Voices.listForTest = l; Voices.reload(); return f() }
+            c("声音：只有自带的，就用它", with([ting, meijia, sam, kyoko]) { Voices.info(for: "zh-CN") == ting && Voices.info(for: "zh-TW") == meijia && Voices.info(for: "en") == sam })
+            c("声音：下载了「月（高音质）」，中文自动用它", with([ting, yue, sam]) { Voices.info(for: "zh") == yue })
+            c("声音：中文默认「月」，没有的话按 瀚、彬彬、黎潋", with([ting, yue, lilian, limu, han]) { Voices.info(for: "zh-CN") == yue } && with([ting, lilian, han]) { Voices.info(for: "zh-CN") == han } && with([ting, lilian, limu]) { Voices.info(for: "zh-CN") == lilian })
+            c("声音：别的语言跟中文的男声女声走，挑最好的", with([yue, sam, ava, aaron, daniel, kyoko, otoya]) { Voices.info(for: "en") == ava && Voices.info(for: "ja-JP") == kyoko }
+                  && with([han, sam, ava, aaron, daniel, kyoko, otoya]) { Voices.info(for: "en") == aaron && Voices.info(for: "ja") == otoya })
+            c("声音：先用同一个地区的", with([limu, daniel, sam]) { Voices.info(for: "en") == sam } && with([limu, daniel]) { Voices.info(for: "en") == daniel })
+            c("声音：列出来最好的在前", with([ting, limu, yue, han]) { Voices.installed(language: "zh").map(\.name) == ["月（高音质）", "瀚（优化音质）", "婷婷", "李牧"] })
+            Voices.choose(ting.id, language: "zh-CN"); Voices.choose(daniel.id, language: "en-US")
+            c("声音：你选了哪个就用哪个", with([ting, yue, sam, daniel, aaron]) { Voices.info(for: "zh") == ting && Voices.info(for: "en") == daniel })
+            c("声音：选的那个删掉了，回到默认", with([yue, sam]) { Voices.info(for: "zh") == yue && Voices.info(for: "en") == sam })
+            keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+            c("声音：写给人看的说明", Voices.detail(yue) == "女声 · 普通话" && Voices.detail(ting) == "标准 · 女声 · 普通话" && Voices.detail(meijia) == "标准 · 女声 · 台湾", Voices.detail(yue) + " / " + Voices.detail(ting))
+            c("声音：有没有更好的", with([ting, sam, ava]) { !Voices.hasBetter(language: "zh-CN") && Voices.hasBetter(language: "en-US") })
+            Voices.mainForTest = "ja-JP"
+            c("声音：你的语言不是中文，也挑最好的", with([kyoko, otoya, ting, yue, sam]) { Voices.info(for: "ja") == otoya && Voices.info(for: "zh") == yue })
+            Voices.mainForTest = nil; Voices.listForTest = nil; Voices.reload()
+            for (k, w) in zip(keys, was) { if let w { UserDefaults.standard.set(w, forKey: k) } }
+            c("声音：这台 Mac 上有中文的声音可用", Voices.voice(for: "zh-CN") != nil)
+        }
         all("不是要画画", ["打开画面设置", "把动画关掉", "计划一下明天的事", "画一张流程图放进 PPT", "打开漫画网站", "在 Photoshop 里画一个圆", "把价格改成 30"]) { !Drawing.wanted($0) }
         func box(_ d: String) -> CGRect { SVGPath.parse(d)?.boundingBoxOfPath ?? .null }
         check("路径：直线、相对、横竖", box("M10 10 L110 10 l0 50 H10 z") == CGRect(x: 10, y: 10, width: 100, height: 50), "\(box("M10 10 L110 10 l0 50 H10 z"))")

@@ -5,7 +5,7 @@ import AppKit
 //
 // 以前是「说完按回车」，做起来以后就听不见你了。现在从打开到做完是一段对话：
 // 你说一句 → 停一下 → 它说「好的」，再复述你要什么 → 边做边说现在在做哪一步 → 说做完了，接着等你的下一句。
-// 说话用系统自带的声音（AVSpeechSynthesizer），在本机合成，不联网。打字问的：不开口，也不开麦克风。
+// 说话用系统自带的声音（AVSpeechSynthesizer，选哪个见 Voices），在本机合成，不联网，不改音调和语速。打字问的：不开口，也不开麦克风。
 // 它自己说的话会从扬声器传回麦克风：和刚说过的话对一对（Echo），是自己的话就不当成你说的。
 
 // MARK: 开口说话
@@ -57,6 +57,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     override init() {
         super.init()
         synth.delegate = self
+        // 在系统设置里下载、删除了声音：重新读
+        NotificationCenter.default.addObserver(forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil, queue: .main) { _ in Voices.reload() }
     }
 
     var speaking: Bool { now != nil }
@@ -95,8 +97,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     private func cut(_ at: AVSpeechBoundary) {
         guard now != nil else { return }
         if Self.silentForTest { fakeEnd?.cancel(); Self.onStopForTest?(); ended(); return }
-        if natural { natural = false; NaturalVoice.shared.stop(); ended(); return }
         synth.stopSpeaking(at: at)
+        // 马上停的：不等系统回话（它回得晚，会算到下一句头上）
+        if at == .immediate { speakingNow = nil; ended() }
     }
 
     private func pump() {
@@ -117,37 +120,41 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
             }
             return
         }
-        guard NaturalVoice.canSay(text) else { bySystem(text); return }
-        natural = true
-        NaturalVoice.shared.say(text, onSound: { long in
-            // 声波跟着它说话动
-            for i in 0..<Int(long / 0.2) { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.2) { [weak self] in if self?.natural == true { VoiceLight.shared.spokeWord() } } }
-        }, onEnd: { [weak self] ok in
-            guard let self, self.natural else { return }
-            self.natural = false
-            if ok { self.ended() } else { self.bySystem(text) }
-        })
-    }
-    /// 正在用自然的声音念（NaturalVoice）
-    private var natural = false
-    private func bySystem(_ text: String) {
         let u = AVSpeechUtterance(string: text)
-        u.voice = Self.voice(for: text)
-        u.rate = AVSpeechUtteranceDefaultSpeechRate * 1.12
+        u.voice = sampling.flatMap { Voices.voice(for: $0) } ?? Self.voice(for: text)
+        sampling = nil
+        if let v = Self.volumeForTest { u.volume = v }
+        speakingNow = u
         synth.speak(u)
     }
-    /// 选了一个人：马上用他的声音说一句给你听听
-    func sample() {
+    /// 正在念的这一句（系统说「念完了」「停了」的时候对一对是不是它）
+    private var speakingNow: AVSpeechUtterance?
+    private func done(_ u: AVSpeechUtterance) { if u === speakingNow { speakingNow = nil; ended() } }
+    /// 开发用：真的开口，用这个音量；出声的那一刻
+    static var volumeForTest: Float?
+    static var onSoundForTest: (() -> Void)?
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart u: AVSpeechUtterance) { Task { @MainActor in if u === self.speakingNow { Self.onSoundForTest?() } } }
+    /// 试听：这一句用这种语言的声音念（「Typefly」这样的字按字认不出是哪种语言）
+    private var sampling: String?
+    /// 先让系统把声音装进内存（开始听的时候就叫）：第一句「好的」不用等
+    func warmUp() {
+        guard Self.on, !Self.silentForTest, now == nil else { return }
+        let u = AVSpeechUtterance(string: Self.readyPhrases[0])
+        u.voice = Voices.voice(for: Voices.main)
+        u.volume = 0
+        warm.speak(u)
+    }
+    private let warm = AVSpeechSynthesizer()
+    /// 选了一个声音：马上用它说一句给你听听
+    func sample(language: String) {
         stop()
-        voicesChanged()
-        let was = Self.on
-        guard was else { return }
-        let who = VoicePerson.chosen?.name ?? ""
-        nextImportant.append(who.isEmpty ? String(localized: "好的，以后我用这个声音跟你说话。") : String(localized: "你好，我是\(who)。有什么事，说一声就好。"))
+        Voices.reload()
+        guard Self.on else { return }
+        sampling = language
+        nextImportant.append(Voices.sample(language: language))
         pump()
     }
-    func voicesChanged() { Self.voices = [:]; NaturalVoice.shared.warmUp(Self.readyPhrases) }
-    /// 常说的短句：先生成好，一叫就答
+    /// 常说的短句
     static var readyPhrases: [String] { [String(localized: "好的"), String(localized: "在呢，你说")] }
 
     private func ended() {
@@ -158,11 +165,11 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         pump()
     }
 
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { Task { @MainActor in self.ended() } }
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { Task { @MainActor in self.done(u) } }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, willSpeakRangeOfSpeechString r: NSRange, utterance u: AVSpeechUtterance) {
         Task { @MainActor in VoiceLight.shared.spokeWord() }
     }
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { Task { @MainActor in self.ended() } }
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { Task { @MainActor in self.done(u) } }
 
     /// 屏幕上的字 → 念得出来的一句：去掉引号、对勾、括号里的说明、网址和路径；步骤只念第一行，太长的在标点处断开
     static func spoken(_ text: String, _ kind: Kind) -> String {
@@ -184,28 +191,17 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         return s
     }
 
-    /// 这句话用哪个声音：按字认语言；同一种语言里挑装着的最好的（系统设置里下载过「高音质」的就用它），不用搞笑的那几个
-    static func voice(for text: String) -> AVSpeechSynthesisVoice? {
-        let lang = language(of: text)
-        if let v = voices[lang] { return v }
-        // 你选的是男生，这种语言也有男生的声音：用男生的
-        let want: AVSpeechSynthesisVoiceGender = VoicePerson.chosen?.woman == false ? .male : .female
-        let all = AVSpeechSynthesisVoice.speechVoices().filter {
-            $0.language.hasPrefix(lang) && !$0.identifier.contains("eloquence") && !$0.voiceTraits.contains(.isNoveltyVoice)
-        }
-        func best(_ l: [AVSpeechSynthesisVoice]) -> AVSpeechSynthesisVoice? { l.max { $0.quality.rawValue < $1.quality.rawValue } }
-        let top = best(all.filter { $0.gender == want }) ?? best(all)
-        let v = top ?? AVSpeechSynthesisVoice(language: lang)
-        voices[lang] = v
-        return v
-    }
-    private static var voices: [String: AVSpeechSynthesisVoice] = [:]
+    /// 这句话用哪个声音：按字认语言，那种语言用你选的（没选的见 Voices）
+    static func voice(for text: String) -> AVSpeechSynthesisVoice? { Voices.voice(for: language(of: text)) }
 
     static func language(of text: String) -> String {
         let u = text.unicodeScalars
         if u.contains(where: { (0x3041...0x30FF).contains($0.value) }) { return "ja-JP" }
         if u.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) { return "ko-KR" }
+        if u.contains(where: { (0x0E00...0x0E7F).contains($0.value) }) { return "th-TH" }
+        if u.contains(where: { (0x0400...0x04FF).contains($0.value) }) { return "ru-RU" }
         if u.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) {
+            if Voices.main.hasPrefix("ja") { return "ja-JP" }
             let zh = Locale.preferredLanguages.first { $0.hasPrefix("zh") } ?? "zh-Hans"
             return zh.contains("Hant") ? "zh-TW" : "zh-CN"
         }
@@ -288,9 +284,9 @@ enum TalkWords {
     /// 「停」常被听写成同音的「听」「挺」。整句就是一个口令才算：「停」「继续」「结束」。「停止共享」「继续上次的订单」是要做的事
     static func command(_ text: String) -> Command? {
         let s = core(text)
-        if s.range(of: #"^([停听挺亭庭]+|[停听挺]下|停止|[停听挺]一[停听挺]?|[停听挺]住|暂[停听]|先[停听挺]|别动|别做|不要动|等等|等一?|慢着|打住|stop|pause|wait|holdon|止めて|ストップ|待って|中止|정지|멈춰)+$"#, options: .regularExpression) != nil { return .stop }
-        if s.range(of: #"^(继续|接着做?|接着来|往下|往下做|下一步|做好|我?弄好|我?点好|我?点完|可以|goon|continue|next|resume|続けて|次|계속)+$"#, options: .regularExpression) != nil { return .goOn }
-        if s.range(of: #"^(结束|关掉|关闭|退出|算|取消|不用|不做|不要做|没事|没有|再见|拜拜|quit|cancel|nevermind|bye|終了|やめて|キャンセル|취소)+$"#, options: .regularExpression) != nil { return .quit }
+        if s.range(of: #"^([停听挺亭庭]+|[停听挺]下|停止|[停听挺]一[停听挺]?|[停听挺]住|暂[停听]|先[停听挺]|别动|别做|不要动|等等|等一?|慢着|打住|stop|pause|wait|holdon|止めて|ストップ|待って|멈춰|정지|잠깐|기다려|dừng|dừnglại|chờ|đợi|หยุด|รอ|para|pare|parar|detente|alto|espera|arrête|arrete|attends|stopp|halt|warte|стоп|стой|подожди|хватит|中止|정지|멈춰)+$"#, options: .regularExpression) != nil { return .stop }
+        if s.range(of: #"^(继续|接着做?|接着来|往下|往下做|下一步|做好|我?弄好|我?点好|我?点完|可以|goon|continue|next|resume|続けて|次|계속|다음|tiếptục|tiếp|ต่อ|ทำต่อ|sigue|continúa|continua|siguiente|suivant|continuez|weiter|fortsetzen|дальше|продолжай|continue|próximo|繼續|接著做?)+$"#, options: .regularExpression) != nil { return .goOn }
+        if s.range(of: #"^(结束|关掉|关闭|退出|算|取消|不用|不做|不要做|没事|没有|再见|拜拜|quit|cancel|nevermind|bye|終了|やめて|キャンセル|취소|끝|종료|그만|kếtthúc|hủy|thôi|จบ|ยกเลิก|เลิก|termina|cancela|salir|sair|annule|termine|quitte|beenden|abbrechen|ende|отмена|закончи|выход|結束|關掉|取消)+$"#, options: .regularExpression) != nil { return .quit }
         return nil
     }
 

@@ -261,7 +261,7 @@ final class VoiceInput: @unchecked Sendable {
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         // 「小飞」是名字：告诉听写，免得写成别的字
         let hints = AnalysisContext()
-        hints.contextualStrings[.general] = ["呼叫小飞", "小飞", "Typefly"]
+        hints.contextualStrings[.general] = ["呼叫小飞", "小飞", "Typefly", "Hey Typefly"]
         try? await analyzer.setContext(hints)
         try await analyzer.start(inputSequence: stream)
         let level = onLevel
@@ -375,7 +375,8 @@ final class VoiceInput: @unchecked Sendable {
                 candidates.append(Locale(identifier: code))
             }
         }
-        candidates.append(Locale(identifier: "zh-CN"))
+        // 你的语言这台 Mac 听不了：先英文，再中文
+        candidates += [Locale(identifier: "en-US"), Locale(identifier: "zh-CN")]
         for c in candidates {
             if let l = await DictationTranscriber.supportedLocale(equivalentTo: c) { return l }
         }

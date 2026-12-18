@@ -1,9 +1,9 @@
 import AppKit
 
-// MARK: - 「我的做法」窗口（规格 §4，和 Windows 版一样）：存着的做法（运行 / 定时… / 打开文件夹 / 改名 / 删除），
-// 提醒和定时（新提醒 / 删除）。「定时…」「新提醒」是一个选的框（多久一次、几号 / 周几 / 哪天、几点），不问 AI；
+// MARK: - 「我的技能」窗口（规格 §4，和 Windows 版一样）：存着的做法（运行 / 定时任务… / 打开文件夹 / 改名 / 删除），
+// 提醒和定时（新提醒 / 删除）。「定时任务…」「新提醒」是一个选的框（多久一次、几号 / 周几 / 哪天、几点），不问 AI；
 // 下面一个框用一句话加（「每月 3 号早上 9 点跑」「每周五下午 5 点提醒我交周报」）：一次小小的 AI 把这句话变成一个定时，
-// 先给你看，点「保存」才存。入口：提问框还没提问时的「我的做法」
+// 先给你看，点「保存」才存。入口：提问框还没提问时的「我的技能」
 
 /// 点了就跑一段代码的按钮
 final class BlockButton: NSButton {
@@ -34,7 +34,7 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
     private lazy var confirmRow = NSStackView(views: [saveButton, dropButton])
     private var pending: ScheduleItem?
     private var parsing: Task<Void, Never>?
-    /// 正摆着的「定时…」「新提醒」框
+    /// 正摆着的「定时任务…」「新提醒」框
     private var picker: SchedulePicker?
     private var pickerAlert: NSAlert?
     /// 测试用：每一行上的按钮（「做法名/按钮上的字」）
@@ -43,7 +43,7 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
     private init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 600), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
-        w.title = String(localized: "我的做法")
+        w.title = String(localized: "我的技能")
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 520, height: 420)
         super.init(window: w)
@@ -74,12 +74,12 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
         let line = NSBox()
         line.boxType = .separator
         line.translatesAutoresizingMaskIntoConstraints = false
-        let addLabel = NSTextField(labelWithString: String(localized: "用一句话加提醒或定时："))
+        let addLabel = NSTextField(labelWithString: String(localized: "用一句话加提醒或定时任务："))
         addLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         sentence.placeholderString = String(localized: "比如：每周五下午 5 点提醒我交周报；每月 3 号早上 9 点跑「下载账单」")
         sentence.font = .systemFont(ofSize: 14)
         sentence.delegate = self
-        sentence.setAccessibilityLabel(String(localized: "用一句话加提醒或定时"))
+        sentence.setAccessibilityLabel(String(localized: "用一句话加提醒或定时任务"))
         let addRow = NSStackView(views: [sentence, addButton])
         addRow.spacing = 8
         status.font = .systemFont(ofSize: 12.5)
@@ -155,9 +155,9 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
         let recipes = GuideRecipe.all()
         GuideSchedule.shared.load()
         let schedule = GuideSchedule.shared.items
-        list.addArrangedSubview(label(String(localized: "做法"), size: 15, bold: true))
+        list.addArrangedSubview(label(String(localized: "技能"), size: 15, bold: true))
         if recipes.isEmpty {
-            list.addArrangedSubview(label(String(localized: "还没有做法。做完一件事（帮我做、一起做），结果上点「存成做法」，就会出现在这里；下次照着做，日期这类会自己换。"),
+            list.addArrangedSubview(label(String(localized: "还没有技能。做完一件事（帮我做、一起做），结果上点「存成技能」，就会出现在这里；下次照着做，日期这类会自己换。"),
                                           gray: true))
         }
         for r in recipes {
@@ -169,7 +169,7 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
             var sub: [String] = []
             sub.append(r.lastRun.map { String(localized: "上次：\($0)") } ?? String(localized: "还没跑过"))
             let mine = schedule.filter { $0.recipe == r.name }
-            if !mine.isEmpty { sub.append(String(localized: "定时：") + mine.map(\.whenText).joined(separator: String(localized: "，"))) }
+            if !mine.isEmpty { sub.append(String(localized: "定时任务：") + mine.map(\.whenText).joined(separator: String(localized: "，"))) }
             box.addArrangedSubview(label(sub.joined(separator: " · "), size: 12, gray: true))
             let ps = r.params.filter { $0.rule != "fixed" }
             if !ps.isEmpty {
@@ -179,7 +179,7 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
             var buttons: [NSView] = []
             let actions: [(String, Bool, () -> Void)] = [
                 (String(localized: "运行"), true, { [weak self] in self?.runTapped(r) }),
-                (String(localized: "定时…"), false, { [weak self] in self?.scheduleTapped(r) }),
+                (String(localized: "定时任务…"), false, { [weak self] in self?.scheduleTapped(r) }),
                 (String(localized: "打开文件夹"), false, {
                     if FileManager.default.fileExists(atPath: r.folder.path) { NSWorkspace.shared.open(r.folder) }
                 }),
@@ -196,19 +196,19 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
         }
         let newButton = BlockButton(String(localized: "新提醒")) { [weak self] in self?.newReminderTapped() }
         rowButtons["/新提醒"] = newButton
-        let head = row([label(String(localized: "提醒和定时"), size: 15, bold: true), newButton])
+        let head = row([label(String(localized: "提醒和定时任务"), size: 15, bold: true), newButton])
         list.setCustomSpacing(18, after: list.arrangedSubviews.last ?? head)
         list.addArrangedSubview(head)
         if schedule.isEmpty {
-            list.addArrangedSubview(label(String(localized: "还没有提醒、定时。在下面用一句话加一个，或者在做法上点「定时…」。"), gray: true))
+            list.addArrangedSubview(label(String(localized: "还没有提醒、定时任务。在下面用一句话加一个，或者在技能上点「定时任务…」。"), gray: true))
         }
         for it in schedule {
             var text = (it.isReminder ? "⏰ " : "▶ ") + it.describe
             if let n = it.next, !it.paused { text += String(localized: "（下一次：\(GuideFolders.stamp(n, "M-d HH:mm"))）") }
             var views: [NSView] = [label(text, size: 12.5)]
             if it.paused {
-                let b = BlockButton(String(localized: "接着定时")) { [weak self] in GuideSchedule.shared.setPaused(it.id, false); self?.refresh() }
-                rowButtons[it.id + "/接着定时"] = b
+                let b = BlockButton(String(localized: "恢复定时任务")) { [weak self] in GuideSchedule.shared.setPaused(it.id, false); self?.refresh() }
+                rowButtons[it.id + "/恢复定时任务"] = b
                 views.append(b)
             }
             let del = BlockButton(String(localized: "删除")) { [weak self] in GuideSchedule.shared.remove(it.id); self?.refresh() }
@@ -230,7 +230,7 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
 
     private func newReminderTapped() { askSchedule(SchedulePicker(recipe: nil)) }
 
-    /// 「定时…」「新提醒」：选多久一次、几号 / 周几 / 哪天、几点（和 Windows 一样，不问 AI）。不对（没写提醒什么、时间过了）就再摆一次
+    /// 「定时任务…」「新提醒」：选多久一次、几号 / 周几 / 哪天、几点（和 Windows 一样，不问 AI）。不对（没写提醒什么、时间过了）就再摆一次
     private func askSchedule(_ form: SchedulePicker, problem: String? = nil) {
         guard let w = window else { return }
         pending = nil
@@ -285,7 +285,7 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
         guard let w = window else { return }
         let a = NSAlert()
         a.messageText = String(localized: "把「\(r.name)」放进废纸篓？")
-        a.informativeText = String(localized: "整个文件夹（做法、说明、运行记录、成果）都放进废纸篓，可以从废纸篓拿回来。它的定时会删掉。")
+        a.informativeText = String(localized: "整个文件夹（技能、说明、运行记录、成果）都放进废纸篓，可以从废纸篓拿回来。它的定时任务会删掉。")
         a.addButton(withTitle: String(localized: "放进废纸篓"))
         a.addButton(withTitle: String(localized: "取消"))
         a.beginSheetModal(for: w) { [weak self] resp in
@@ -372,7 +372,7 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
     func pressAddForTest() { addTapped() }
     func pressSaveForTest() { saveButton.performClick(nil) }
     var isShownForTest: Bool { window?.isVisible ?? false }
-    /// 「定时…」「新提醒」框：摆着的那个；按「好」/「取消」
+    /// 「定时任务…」「新提醒」框：摆着的那个；按「好」/「取消」
     var pickerForTest: SchedulePicker? { picker }
     var pickerProblemForTest: String { pickerAlert?.informativeText ?? "" }
     func endPickerForTest(ok: Bool) {
@@ -392,7 +392,7 @@ final class RecipesWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
     }
 }
 
-// MARK: 「定时…」「新提醒」框里的东西（和 Windows 的 ScheduleDialog 一样：多久一次 每月 / 每周 / 每天 / 只一次，
+// MARK: 「定时任务…」「新提醒」框里的东西（和 Windows 的 ScheduleDialog 一样：多久一次 每月 / 每周 / 每天 / 只一次，
 // 每月几号（31 = 月底）/ 周几 / 哪天，几点；新提醒多一个「提醒什么」）
 
 final class SchedulePicker: NSStackView {

@@ -1,0 +1,6 @@
+{
+ "NSMicrophoneUsageDescription": "O Typefly Desk ouve enquanto você fala com ele. Com a palavra de ativação ligada, ele também fica atento ao próprio nome. A fala vira texto neste Mac e não é enviada nem salva.",
+ "NSDesktopFolderUsageDescription": "O Typefly Desk lê arquivos daqui quando você os adiciona ao Typefly ou os cita na pergunta, para que a tarefa use o conteúdo (o que ele lê vai para o seu serviço de IA, para a tarefa). Também lê esta pasta quando você clica em Executar em um comando sugerido por ele.",
+ "NSDocumentsFolderUsageDescription": "O Typefly Desk guarda aqui, nas pastas “Typefly 做法” e “Typefly 成果”, as receitas salvas e os arquivos criados pelas tarefas. Outros arquivos daqui só são lidos quando você os adiciona ao Typefly, os cita na pergunta ou clica em Executar em um comando sugerido por ele; o que ele lê vai para o seu serviço de IA, para a tarefa.",
+ "NSDownloadsFolderUsageDescription": "Depois de uma tarefa que baixa algo, o Typefly Desk copia os arquivos novos para a pasta de resultados da tarefa (os originais ficam aqui). Outros arquivos daqui só são lidos quando você os adiciona ao Typefly, os cita na pergunta ou clica em Executar em um comando sugerido por ele; o que ele lê vai para o seu serviço de IA, para a tarefa."
+}

@@ -33,7 +33,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     var onRevise: (() -> Void)?
     var onTeach: (() -> Void)?
     var onHandOver: (() -> Void)?
-    /// 等你做的那一步上给不给「剩下的你帮我做」（向导按做法设：「帮我做」自己就会接着做，不给）
+    /// 等你做的那一步上给不给「剩下的你帮我做」（向导用技能设：「帮我做」自己就会接着做，不给）
     var offerHandOver = false
     /// 收起来的控制条上的名字：空的是「向导正在操作：第 k/N 步…」，「帮我做」是「帮我做：第 k/N 步」
     var runTitle = ""
@@ -63,11 +63,11 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     var onSetupSecondary: (() -> Void)?
     var onRecheck: (() -> Void)?
     var onSkipSetup: (() -> Void)?
-    /// 还没提问时的「我的做法」（存着的做法、提醒和定时）
+    /// 还没提问时的「我的技能」（存着的做法、提醒和定时）
     var onRecipes: (() -> Void)?
-    /// 还没提问时的「看我做」：你自己做一遍，向导记下每一步，存成做法
+    /// 还没提问时的「看我做」：你自己做一遍，向导记下每一步，存成技能
     var onWatch: (() -> Void)?
-    /// 「做过的事」：做成的任务记录（看、搜、删）
+    /// 「历史记录」：做成的任务记录（看、搜、删）
     var onHistory: (() -> Void)?
 
     /// 卡片有多宽、两边留多少（和 Windows 0.6.5 一样：520，两边各 18）
@@ -129,7 +129,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     @objc private func voiceTapped() {
         voiceMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: voiceButton.bounds.height + 4), in: voiceButton)
     }
-    /// 小喇叭点开：要不要它开口、用谁的声音（选了马上说一句听听）
+    /// 小喇叭点开：要不要它开口、现在用哪个声音（换声音在设置里，每种语言各选各的）
     func voiceMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -142,32 +142,14 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         add(String(localized: "说「呼叫小飞」就来"), #selector(wakeOnOff), on: WakeWord.on)
         menu.items.last?.toolTip = String(localized: "不用按键，说「呼叫小飞，帮我……」。向导没打开时麦克风也一直开着，只在这台 Mac 上认字，不上传、不保存；锁屏时不听")
         menu.addItem(.separator())
-        let ready = NaturalVoice.installed
-        for (title, woman) in [(String(localized: "女声"), true), (String(localized: "男声"), false)] {
-            add(title, nil)
-            for (i, p) in VoicePerson.all.enumerated() where p.woman == woman {
-                add("\(p.name) · \(p.style)", #selector(voicePicked(_:)), tag: i, on: ready && VoicePerson.chosen == p, enabled: ready && Speaker.on)
-                menu.items.last?.indentationLevel = 1
-            }
-        }
-        menu.addItem(.separator())
-        add(String(localized: "系统的声音"), #selector(voicePicked(_:)), tag: -1, on: !ready || VoicePerson.chosen == nil, enabled: Speaker.on)
-        if !ready {
-            if let p = VoicePack.shared.percent { add(String(localized: "正在下载自然的声音… \(p)%"), nil) }
-            else {
-                add(String(localized: "下载自然的声音（约 350 MB，在这台 Mac 上生成，不上传）…"), #selector(voiceDownload))
-                if !VoicePack.shared.problem.isEmpty { add(VoicePack.shared.problem, nil) }
-            }
-        }
+        if let v = Voices.info(for: Voices.main) { add(String(localized: "声音：\(v.name)"), nil) }
+        add(String(localized: "换一个声音…"), #selector(voiceChoose))
         return menu
     }
     @objc private func wakeOnOff() { WakeWord.on.toggle() }
     @objc private func voiceOnOff() { Speaker.on.toggle(); showVoiceButton() }
-    @objc private func voicePicked(_ it: NSMenuItem) {
-        VoicePerson.chosen = it.tag < 0 ? nil : VoicePerson.all[it.tag]
-        Speaker.shared.sample()
-    }
-    @objc private func voiceDownload() { VoicePack.shared.download() }
+    @objc private func voiceChoose() { DeskSettings.shared.show(page: .voice) }
+    @objc private func menuSettings() { DeskSettings.shared.show() }
     /// 📎 放入文件：在输入框里麦克风左边（和 Windows 一样）；放进来的文件在输入框下面一排小块，点一下去掉；也可以直接把文件拖到面板上
     private lazy var attachButton: MicButton = {
         let b = MicButton(image: Self.symbol("paperclip"), target: self, action: #selector(attachTapped))
@@ -331,25 +313,25 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         b.toolTip = String(localized: "向导给了建议、你没回的时候怎么办（发送、付款、删除、安装、登录永远等你自己按）")
         return b
     }()
-    /// 「我的做法」：还没提问时在做法按钮那一排（存着的做法、提醒和定时）
+    /// 「我的技能」：还没提问时在做法按钮那一排（存着的做法、提醒和定时）
     private lazy var recipesButton: NSButton = {
         let b = NSButton(title: "", target: self, action: #selector(recipesTapped))
         b.isBordered = false
         b.refusesFirstResponder = true
-        let t = String(localized: "我的做法")
+        let t = String(localized: "我的技能")
         b.attributedTitle = NSAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
                                                                       .foregroundColor: GuideTheme.accent])
         b.setAccessibilityLabel(t)
-        b.toolTip = String(localized: "存着的做法（照着再做一次）、提醒和定时")
+        b.toolTip = String(localized: "存着的技能（照着再做一次）、提醒和定时任务")
         b.isHidden = true
         return b
     }()
-    /// 「做过的事」（0.9.18）：向导做成的任务，一个窗口里看、搜、删
+    /// 「历史记录」（0.9.18）：向导做成的任务，一个窗口里看、搜、删
     private lazy var historyButton: NSButton = {
         let b = NSButton(title: "", target: self, action: #selector(historyTapped))
         b.isBordered = false
         b.refusesFirstResponder = true
-        let t = String(localized: "做过的事")
+        let t = String(localized: "历史记录")
         b.attributedTitle = NSAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
                                                                       .foregroundColor: GuideTheme.accent])
         b.setAccessibilityLabel(t)
@@ -357,7 +339,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         b.isHidden = true
         return b
     }()
-    /// 「看我做」（和 Windows 0.6.3 一样在「我的做法」旁边）：你自己做一遍，向导记下每一步，存成做法
+    /// 「看我做」（和 Windows 0.6.3 一样在「我的技能」旁边）：你自己做一遍，向导记下每一步，存成技能
     private lazy var watchButton: NSButton = {
         let b = NSButton(title: "", target: self, action: #selector(watchTapped))
         b.isBordered = false
@@ -366,7 +348,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         b.attributedTitle = NSAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
                                                                       .foregroundColor: GuideTheme.accent])
         b.setAccessibilityLabel(t)
-        b.toolTip = String(localized: "你自己做一遍，向导记下每一步，存成做法：下次它照着做，也能定时做。密码、验证码不记")
+        b.toolTip = String(localized: "你自己做一遍，向导记下每一步，存成技能：下次它照着做，也能定时自动做。密码、验证码不记")
         b.isHidden = true
         return b
     }()
@@ -705,7 +687,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         guard isVisible, !pauseButton.isHidden else { return nil }
         return convertToScreen(pauseButton.convert(pauseButton.bounds, to: nil))
     }
-    /// 测试用：提问框上「我的做法」在屏幕上的位置
+    /// 测试用：提问框上「我的技能」在屏幕上的位置
     var recipesOnScreen: NSRect? {
         guard isVisible, !collapsed, !recipesButton.isHidden else { return nil }
         return convertToScreen(recipesButton.convert(recipesButton.bounds, to: nil))
@@ -735,7 +717,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         return postClick(p, in: w)
     }
 
-    /// 测试用：在向导自己的这个窗口里（屏幕坐标的这一点）真的点一下：「我的做法」窗口、它上面的框也用这个
+    /// 测试用：在向导自己的这个窗口里（屏幕坐标的这一点）真的点一下：「我的技能」窗口、它上面的框也用这个
     static func postClick(_ p: NSPoint, in w: NSWindow) -> Bool {
         guard w.isVisible, w.frame.contains(p) else { return false }
         let at = w.convertPoint(fromScreen: p)
@@ -1131,7 +1113,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         field.currentEditor()?.selectAll(nil)
     }
 
-    /// 框里放一段字（全选）、换个提示：给做法改名
+    /// 框里放一段字（全选）、换个提示：给技能改名
     func editField(_ text: String, prompt: String) {
         setFieldPrompt(prompt)
         field.stringValue = text
@@ -1187,7 +1169,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         startAnswering(options.isEmpty ? String(localized: "在这里回答（可以直接说）")
                                        : String(localized: "点上面的回答，或者在这里打字、直接说"))
         show(open: nil, follow: false, restart: false, next: false)
-        onSay?(question + (options.isEmpty ? "" : " " + options.prefix(4).joined(separator: "，还是")), .important)
+        onSay?(question + (options.isEmpty ? "" : " " + options.prefix(4).joined(separator: String(localized: "，还是"))), .important)
     }
 
     private func startAnswering(_ prompt: String) {
@@ -1346,7 +1328,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         show(open: nil, follow: false, restart: false, next: false, close: true)
     }
 
-    // MARK: 自己带按钮的卡片（到时间的提醒、按做法做、存成做法、成果的「打开文件夹」）
+    // MARK: 自己带按钮的卡片（到时间的提醒、用技能做、存成技能、成果的「打开文件夹」）
 
     struct CardAction {
         var title: String
@@ -2045,6 +2027,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         menu.addItem(open ? item(String(localized: "收成小条"), #selector(menuPill)) : item(String(localized: "展开"), #selector(menuExpand)))
         menu.addItem(item(String(localized: "隐藏（\(ScreenGuide.hotKeyLabel) 叫回来）"), #selector(menuHide)))
         if floating { menu.addItem(item(String(localized: "放回屏幕顶上"), #selector(menuTop))) }
+        menu.addItem(item(String(localized: "设置…"), #selector(menuSettings)))
         menu.addItem(.separator())
         let head = NSMenuItem(title: String(localized: "做事的时候面板默认："), action: nil, keyEquivalent: "")
         head.isEnabled = false

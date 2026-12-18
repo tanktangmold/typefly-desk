@@ -1,0 +1,6 @@
+{
+ "NSMicrophoneUsageDescription": "Typefly Desk nghe khi bạn nói với nó. Khi bật từ đánh thức, nó cũng nghe để nhận ra tên của mình. Lời nói được chuyển thành văn bản trên máy Mac này, không tải lên, không lưu.",
+ "NSDesktopFolderUsageDescription": "Typefly Desk đọc các tệp ở đây khi bạn thêm tệp vào Typefly hoặc nêu tên tệp trong câu hỏi, để dùng nội dung cho việc cần làm (nội dung đọc được sẽ gửi đến dịch vụ AI của bạn để làm việc đó). Nó cũng đọc thư mục này khi bạn bấm “Chạy” trên một lệnh do nó đề xuất.",
+ "NSDocumentsFolderUsageDescription": "Typefly Desk lưu các cách làm đã lưu và các tệp tạo ra khi làm việc trong thư mục “Typefly 做法” và “Typefly 成果” ở đây. Nó chỉ đọc các tệp khác ở đây khi bạn thêm tệp vào Typefly, nêu tên tệp trong câu hỏi, hoặc bấm “Chạy” trên một lệnh do nó đề xuất; nội dung đọc được sẽ gửi đến dịch vụ AI của bạn để làm việc đó.",
+ "NSDownloadsFolderUsageDescription": "Sau một việc có tải tệp về, Typefly Desk sao chép các tệp mới vào thư mục kết quả của việc đó (tệp gốc vẫn ở đây). Nó chỉ đọc các tệp khác ở đây khi bạn thêm tệp vào Typefly, nêu tên tệp trong câu hỏi, hoặc bấm “Chạy” trên một lệnh do nó đề xuất; nội dung đọc được sẽ gửi đến dịch vụ AI của bạn để làm việc đó."
+}

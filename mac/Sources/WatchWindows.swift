@@ -119,7 +119,7 @@ final class BarButton: NSButton {
     @objc private func fire() { run?() }
 }
 
-// MARK: - 看我做停下以后（和 Windows 的 WatchReview 一样）：看一眼记下的步骤（可以删、改说法），哪些值下次会变，起个名字存成做法。
+// MARK: - 看我做停下以后（和 Windows 的 WatchReview 一样）：看一眼记下的步骤（可以删、改说法），哪些值下次会变，起个名字存成技能。
 // 存的时候不问 AI
 
 final class WatchReview: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
@@ -142,7 +142,7 @@ final class WatchReview: NSWindowController, NSWindowDelegate, NSTableViewDataSo
     private var pickers: [String: (pop: NSPopUpButton, rules: [String])] = [:]
     private lazy var deleteButton = BlockButton(String(localized: "删掉这步")) { [weak self] in self?.deleteSelected() }
     private lazy var renameButton = BlockButton(String(localized: "改说法…")) { [weak self] in self?.renameSelected() }
-    private lazy var saveButton = BlockButton(String(localized: "存成做法"), primary: true) { [weak self] in self?.save() }
+    private lazy var saveButton = BlockButton(String(localized: "存成技能"), primary: true) { [weak self] in self?.save() }
     private lazy var discardButton = BlockButton(String(localized: "不存")) { [weak self] in self?.discardTapped() }
 
     init(actions: [WatchAction], now: Date, suggestedName: String, app: String = "", window: String = "", startURL: String = "",
@@ -155,7 +155,7 @@ final class WatchReview: NSWindowController, NSWindowDelegate, NSTableViewDataSo
         self.bundleID = bundleID
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 600), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
-        w.title = String(localized: "看我做 · 存成做法")
+        w.title = String(localized: "看我做 · 存成技能")
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 560, height: 520)
         w.level = .floating
@@ -220,7 +220,7 @@ final class WatchReview: NSWindowController, NSWindowDelegate, NSTableViewDataSo
         let nameLabel = NSTextField(labelWithString: String(localized: "名字："))
         nameField.stringValue = suggestedName
         nameField.font = .systemFont(ofSize: 13.5)
-        nameField.setAccessibilityLabel(String(localized: "做法的名字"))
+        nameField.setAccessibilityLabel(String(localized: "技能的名字"))
         let nameRow = NSStackView(views: [nameLabel, nameField])
         nameRow.spacing = 6
         nameRow.alignment = .firstBaseline

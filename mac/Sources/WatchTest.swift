@@ -15,7 +15,7 @@ extension ScreenGuide {
             print((ok ? "  ok   " : "  FAIL ") + name + (ok || detail.isEmpty ? "" : "\n       " + detail))
             fflush(stdout)
         }
-        // 都在主线程上看（「我的做法」窗口第一次用时才建，不能在别的线程上建）
+        // 都在主线程上看（「我的技能」窗口第一次用时才建，不能在别的线程上建）
         @MainActor func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
         @MainActor func until(_ s: Double, _ cond: () -> Bool) async -> Bool {
             let end = Date().addingTimeInterval(s)
@@ -200,12 +200,12 @@ extension ScreenGuide {
                   barLine == "● 正在记：第 7 步" && stopClicked && reviewed && steps.count == 7 && memoOK
                   && Array(steps[0..<4]) == Array(want[0..<4]) && Array(steps[5...]) == Array(want[5...]),
                   "bar \(barLine) stop \(stopClicked) review \(reviewed)\n       got:  \(steps.joined(separator: " / "))\n       want: \(want.joined(separator: " / "))")
-            check("确认窗口：名字按窗口标题起「AGT-watch-test 的做法」；没有会变的日期，15、日本語默认每次一样",
-                  review?.nameForTest == "AGT-watch-test 的做法" && review?.ruleForTest("15") == "fixed" && review?.ruleForTest("日本語") == "fixed",
+            check("确认窗口：名字按窗口标题起「AGT-watch-test 的技能」；没有会变的日期，15、日本語默认每次一样",
+                  review?.nameForTest == "AGT-watch-test 的技能" && review?.ruleForTest("15") == "fixed" && review?.ruleForTest("日本語") == "fixed",
                   "\(review?.nameForTest ?? "-") \(review?.valueRowsForTest ?? [])")
             await shot("3-review", review?.window)
 
-            // 4. 「存成做法」→ 存好打开「我的做法」
+            // 4. 「存成技能」→ 存好打开「我的技能」
             var saveClicked = false
             if let r = review, let w = r.window {
                 let b = r.saveButtonForTest
@@ -213,12 +213,12 @@ extension ScreenGuide {
             }
             let opened = await until(4) { RecipesWindow.shared.isShownForTest && g.watchReviewForTest == nil }
             await wait(0.8)
-            let saved = GuideRecipe.named("AGT-watch-test 的做法")
+            let saved = GuideRecipe.named("AGT-watch-test 的技能")
             let json = saved.map { (try? String(contentsOf: $0.folder.appendingPathComponent(GuideRecipe.jsonName), encoding: .utf8)) ?? "" } ?? ""
-            check("点「存成做法」：存好（7 步，密码那步轮到你，文件里没有 abc123），打开「我的做法」列着它",
+            check("点「存成技能」：存好（7 步，密码那步轮到你，文件里没有 abc123），打开「我的技能」列着它",
                   saveClicked && opened && saved?.steps.count == 7 && saved?.steps[1].manual == true && !json.contains("abc123")
                   && saved?.steps[3].choose == "日本語" && saved?.steps[2].choose == "on" && saved?.steps[5].kind == "Key"
-                  && RecipesWindow.shared.textForTest.contains("AGT-watch-test 的做法"),
+                  && RecipesWindow.shared.textForTest.contains("AGT-watch-test 的技能"),
                   "click \(saveClicked) opened \(opened) steps \(saved?.steps.map { "\($0.kind) \($0.targetName) \($0.choose)" } ?? [])")
             await shot("4-my-recipes", RecipesWindow.shared.window)
             onWatchStartedForTest = nil

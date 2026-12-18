@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreImage.CIFilterBuiltins
 import ServiceManagement
 import SwiftUI
@@ -34,7 +35,8 @@ import SwiftUI
         add(String(localized: "叫小飞来（双击 Control）"), #selector(ask))
         add(String(localized: "说「呼叫小飞」就来"), #selector(wake), on: WakeWord.on)
         menu.addItem(.separator())
-        add(String(localized: "做过的事…"), #selector(history))
+        add(String(localized: "历史记录…"), #selector(history))
+        if DeskModel.shared.stepsLeft > 0 { add(String(localized: "开始使用…"), #selector(gettingStarted)) }
         add(String(localized: "设置…"), #selector(settings), key: ",")
         menu.addItem(.separator())
         add(String(localized: "iPhone 上的 Typefly AI 键盘…"), #selector(keyboard))
@@ -45,6 +47,7 @@ import SwiftUI
     @objc private func wake() { WakeWord.on.toggle() }
     @objc private func history() { ScreenGuide.shared.openHistory() }
     @objc private func settings() { DeskSettings.shared.show() }
+    @objc private func gettingStarted() { DeskSettings.shared.show(page: .start) }
     @objc private func keyboard() { KeyboardApp.open() }
     @objc private func quit() { NSApp.terminate(nil) }
 }
@@ -73,13 +76,16 @@ enum KeyboardApp {
     static let shared = DeskSettings()
     private(set) var window: NSWindow?
 
-    func show() {
+    func show(page: DeskPage? = nil) {
+        if let page { DeskModel.shared.page = page }
+        else if DeskModel.shared.stepsLeft > 0 && window?.isVisible != true { DeskModel.shared.page = .start }
         if window == nil {
             let host = NSHostingController(rootView: DeskSettingsView(m: DeskModel.shared))
             host.sizingOptions = [.preferredContentSize]
             let w = NSWindow(contentViewController: host)
-            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
             w.title = String(localized: "Typefly Desk 设置")
+            w.toolbarStyle = .unified
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.center()
@@ -106,9 +112,52 @@ enum KeyboardApp {
     @Published var working = false
     @Published var wake = WakeWord.on { didSet { if wake != oldValue { WakeWord.on = wake } } }
     @Published var speaks = Speaker.on { didSet { if speaks != oldValue { Speaker.on = speaks } } }
-    @Published var person = VoicePerson.chosen?.id ?? "system"
+    /// 声音变了（选了、下载了新的）：菜单重画
+    @Published var voices = 0
+    @Published var page = DeskPage.start
+    @Published var aiReady = DeskAI.ready
+    @Published var screenOK = SetupGuide.Item.screen.granted
+    @Published var axOK = SetupGuide.Item.accessibility.granted
+    @Published var micOK = SetupGuide.Item.microphone.granted
+    @Published var triedIt = UserDefaults.standard.bool(forKey: "desk.triedIt")
+    /// 「开始使用」还有几步没做（麦克风不算：可以不开）
+    var stepsLeft: Int { [aiReady, screenOK, axOK, triedIt].filter { !$0 }.count }
+    private var timer: Timer?
+    /// 窗口开着时每秒看一眼：在系统设置里拨好了开关，这里马上打 ✓
+    func watch(_ on: Bool) {
+        timer?.invalidate(); timer = nil
+        refreshSteps()
+        guard on else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Task { @MainActor in DeskModel.shared.refreshSteps() } }
+    }
+    func refreshSteps() {
+        aiReady = DeskAI.ready
+        screenOK = SetupGuide.Item.screen.granted
+        axOK = SetupGuide.Item.accessibility.granted
+        micOK = SetupGuide.Item.microphone.granted
+        triedIt = UserDefaults.standard.bool(forKey: "desk.triedIt")
+    }
+    func openPermission(_ item: SetupGuide.Item) {
+        switch item {
+        case .microphone where AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in DeskModel.shared.refreshSteps() } }
+        case .screen:
+            // 先问一次：系统才会把 Typefly Desk 放进列表里
+            if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+            NSWorkspace.shared.open(item.settingsURL)
+        case .accessibility:
+            _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary)
+            NSWorkspace.shared.open(item.settingsURL)
+        default: NSWorkspace.shared.open(item.settingsURL)
+        }
+    }
+    func tryIt() {
+        UserDefaults.standard.set(true, forKey: "desk.triedIt")
+        refreshSteps()
+        DeskSettings.shared.window?.orderOut(nil)
+        ScreenGuide.shared.start()
+    }
     @Published var atLogin = false
-    @Published var voiceReady = NaturalVoice.installed
     private var server: LoopbackServer?
     private var waiting: CheckedContinuation<URLComponents, Error>?
 
@@ -117,8 +166,8 @@ enum KeyboardApp {
         connected = ChatGPTAuth.isConnected
         wake = WakeWord.on
         speaks = Speaker.on
-        person = VoicePerson.chosen?.id ?? "system"
-        voiceReady = NaturalVoice.installed
+        Voices.reload()
+        voices += 1
         atLogin = SMAppService.mainApp.status == .enabled
         url = DeskAI.otherURL
         key = ""
@@ -201,10 +250,18 @@ enum KeyboardApp {
     }
     func disconnect() async { await ChatGPTAuth.disconnect(); connected = false; models = []; say("") }
 
-    func pick(person id: String) {
-        person = id
-        VoicePerson.chosen = VoicePerson.all.first { $0.id == id }
-        Speaker.shared.sample()
+    func pick(voice id: String, language: String) {
+        Voices.choose(id, language: language)
+        voices += 1
+        Speaker.shared.sample(language: language)
+    }
+    /// 「默认 · 月（高音质）」：没选的时候用的是哪个
+    func defaultTitle(_ language: String) -> String {
+        let was = Voices.chosen(language: language)?.id
+        Voices.choose(nil, language: language)
+        let name = Voices.info(for: language)?.name
+        Voices.choose(was, language: language)
+        return name.map { String(localized: "默认 · \($0)") } ?? String(localized: "默认")
     }
     func login(_ on: Bool) {
         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch { say(error.localizedDescription, bad: true) }
@@ -216,6 +273,126 @@ struct DeskSettingsView: View {
     @ObservedObject var m: DeskModel
 
     var body: some View {
+        NavigationSplitView {
+            List(DeskPage.allCases, selection: $m.page) { p in
+                Label(p.title, systemImage: p.symbol).tag(p)
+                    .badge(p == .start && m.stepsLeft > 0 ? Text(verbatim: "\(m.stepsLeft)") : nil)
+            }
+            .navigationSplitViewColumnWidth(215)
+        } detail: {
+            Group {
+                switch m.page {
+                case .start: start
+                case .ai: aiPage
+                case .permissions: permissionsPage
+                case .keys: keysPage
+                case .voice: voicePage
+                case .general: generalPage
+                case .phone: phonePage
+                }
+            }
+            .navigationTitle(m.page.title)
+        }
+        .frame(width: 790, height: 560)
+        .onAppear { m.watch(true) }
+        .onDisappear { m.watch(false) }
+    }
+
+    // MARK: 开始使用：一步一步
+
+    private var start: some View {
+        Form {
+            Section {
+                Text("跟着下面几步走一遍，大约 2 分钟。做好的会打上 ✓。").foregroundStyle(.secondary)
+            }
+            Section {
+                step(1, done: m.aiReady, title: "接上 AI", detail: "小飞要靠 AI 看懂屏幕、想下一步。可以用你的 ChatGPT 订阅，或者 Claude 等服务的 API Key。") {
+                    Button(m.aiReady ? "换一个" : "去接上") { m.page = .ai }
+                }
+                step(2, done: m.screenOK, title: "允许看屏幕", detail: "系统设置 › 隐私与安全性 › 录屏与系统录音：打开 Typefly Desk 右边的开关。开好以后系统会让你「退出并重新打开」，点它就行。") {
+                    Button("打开系统设置") { m.openPermission(.screen) }
+                }
+                step(3, done: m.axOK, title: "允许替你点按和打字", detail: "系统设置 › 隐私与安全性 › 辅助功能：打开 Typefly Desk 右边的开关。") {
+                    Button("打开系统设置") { m.openPermission(.accessibility) }
+                }
+                step(4, done: m.micOK, title: "允许听你说话（可以不开）", detail: "想直接说话、说「呼叫小飞」叫它，就要麦克风。说的话只在这台 Mac 上认字。") {
+                    Button("允许麦克风") { m.openPermission(.microphone) }
+                }
+                step(5, done: m.triedIt, title: "记住怎么叫它", detail: "在任何 App 里双击 Control，小飞就出来；说一句或打一句要做的事。做的时候按 Esc 马上停。") {
+                    Button("现在试一下") { m.tryIt() }
+                }
+            } footer: {
+                Text("以后在屏幕右上角的纸飞机图标 › 设置… 里随时回到这里。").foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func step<B: View>(_ n: Int, done: Bool, title: LocalizedStringKey, detail: LocalizedStringKey, @ViewBuilder button: () -> B) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                Circle().fill(done ? Color.green : Color.accentColor.opacity(0.15)).frame(width: 26, height: 26)
+                if done { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white) }
+                else { Text(verbatim: "\(n)").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.accentColor) }
+            }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if done { Text("好了").foregroundStyle(.secondary) } else { button() }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: 权限
+
+    private var permissionsPage: some View {
+        Form {
+            Section {
+                perm(.screen, ok: m.screenOK, "屏幕录制", "看屏幕上有什么。只在要看下一步时截一张，不保存。")
+                perm(.accessibility, ok: m.axOK, "辅助功能", "替你点按钮、填框、改设置。")
+                perm(.microphone, ok: m.micOK, "麦克风", "听你说话。只在这台 Mac 上认字，不上传、不保存。")
+            } footer: {
+                Text("开关在系统设置 › 隐私与安全性 里。开关你自己拨，小飞不替你拨。").foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+    private func perm(_ item: SetupGuide.Item, ok: Bool, _ title: LocalizedStringKey, _ why: LocalizedStringKey) -> some View {
+        LabeledContent {
+            if ok { Label("已允许", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+            else { Button("打开系统设置") { m.openPermission(item) } }
+        } label: {
+            Text(title)
+            Text(why)
+        }
+    }
+
+    // MARK: 快捷键
+
+    private var keysPage: some View {
+        Form {
+            Section {
+                LabeledContent("叫小飞出来") { Text("双击 Control") }
+                LabeledContent("叫小飞出来（备用）") { Text(verbatim: "⌃⌥G") }
+                LabeledContent("马上停下") { Text(verbatim: "Esc") }
+                LabeledContent("打开设置") { Text(verbatim: "⌘,") }
+            } header: { Text("键盘") }
+            Section {
+                Toggle(isOn: $m.wake) {
+                    Text("说「呼叫小飞」就来")
+                    Text("麦克风会一直开着，只在这台 Mac 上认字，不上传、不保存；锁屏时不听。")
+                }
+                LabeledContent("做的时候插话") { Text("「停」「继续」「结束」") }
+            } header: { Text("不用按键") }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var aiPage: some View {
         Form {
             Section {
                 Picker("用哪个", selection: $m.service) {
@@ -231,22 +408,48 @@ struct DeskSettingsView: View {
                 Text("小飞做事时，会把任务窗口的截图和你说的话发给你选的 AI 服务，直接从这台 Mac 发出，不经过我们。")
                     .foregroundStyle(.secondary)
             }
-            Section("小飞") {
-                Toggle(isOn: $m.wake) {
-                    Text("说「呼叫小飞」就来")
-                    Text("麦克风会一直开着，只在这台 Mac 上认字，不上传、不保存；锁屏时不听。")
-                }
-                Toggle("开口回答", isOn: $m.speaks)
-                Picker("声音", selection: Binding(get: { m.person }, set: { m.pick(person: $0) })) {
-                    ForEach(VoicePerson.all, id: \.id) { Text("\($0.name) · \($0.woman ? String(localized: "女") : String(localized: "男")) · \($0.style)").tag($0.id) }
-                    Text("系统的声音").tag("system")
-                }
-                .disabled(!m.speaks || !m.voiceReady)
-                if !m.voiceReady {
-                    LabeledContent("自然的声音（约 350 MB）") { Button("下载") { VoicePack.shared.download() } }
-                }
+        }
+        .formStyle(.grouped)
+    }
+    private var generalPage: some View {
+        Form {
+            Section {
                 Toggle("登录时打开", isOn: Binding(get: { m.atLogin }, set: { m.login($0) }))
+                LabeledContent("版本") { Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") }
             }
+        }
+        .formStyle(.grouped)
+    }
+    private var voicePage: some View {
+        Form {
+            Section {
+                Toggle("开口回答", isOn: $m.speaks)
+                ForEach(Voices.languages, id: \.self) { language in
+                    Picker(selection: Binding(get: { Voices.chosen(language: language)?.id ?? "" }, set: { m.pick(voice: $0, language: language) })) {
+                        Text(m.defaultTitle(language)).tag("")
+                        Divider()
+                        ForEach(Voices.installed(language: language), id: \.id) { v in Text(verbatim: "\(v.name) · \(Voices.detail(v))").tag(v.id) }
+                    } label: {
+                        Text(Voices.languageName(language))
+                        if !Voices.hasBetter(language: language) { Text("还没有「高音质」的声音，下载一个会好听很多。") }
+                    }
+                    .disabled(!m.speaks)
+                    .id("\(language)-\(m.voices)")
+                }
+                LabeledContent {
+                    Button("打开系统设置") { Voices.openSystemVoices() }
+                } label: {
+                    Text("下载更好听的声音")
+                    Text("Mac 自带很多好听的声音，只是默认没下载。在「阅读与朗读」里点「系统声音」右边的 ⓘ，左边选语言，再点「声音」，下载名字后面带「高音质」的（一个约 50 MB）。回到这里就能选。")
+                }
+            } header: { Text("声音") } footer: {
+                Text("声音都在这台 Mac 上合成，不联网，不改音调和语速。").foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+    private var phonePage: some View {
+        Form {
             Section {
                 HStack(spacing: 16) {
                     Image(nsImage: KeyboardApp.qr).resizable().interpolation(.none).frame(width: 84, height: 84)
@@ -262,8 +465,6 @@ struct DeskSettingsView: View {
             } header: { Text("手机上也能用") }
         }
         .formStyle(.grouped)
-        .frame(width: 500)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var service: some View {
@@ -285,7 +486,7 @@ struct DeskSettingsView: View {
                 }
                 TextField("接口地址", text: $m.url)
             }
-            SecureField("API Key", text: $m.key, prompt: Text(m.hasKey ? "已保存在钥匙串里" : "粘贴到这里"))
+            SecureField("API Key", text: $m.key, prompt: m.hasKey ? Text("已保存在钥匙串里") : Text("粘贴到这里"))
             HStack {
                 if let page = m.service == .claude ? "https://console.anthropic.com/settings/keys" : DeskAI.presets.first(where: { $0.url == m.url })?.keys, let u = URL(string: page) {
                     Link("去拿 Key", destination: u)
@@ -302,6 +503,34 @@ struct DeskSettingsView: View {
             TextField("模型", text: Binding(get: { m.model }, set: { m.pickModel($0) }), prompt: Text("要能看图的模型"))
         } else {
             Picker("模型", selection: Binding(get: { m.model }, set: { m.pickModel($0) })) { ForEach(m.models, id: \.self) { Text($0).tag($0) } }
+        }
+    }
+}
+
+/// 设置窗口左边一栏
+enum DeskPage: String, CaseIterable, Identifiable {
+    case start, ai, permissions, keys, voice, general, phone
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .start: return String(localized: "开始使用")
+        case .ai: return String(localized: "AI 服务")
+        case .permissions: return String(localized: "权限")
+        case .keys: return String(localized: "快捷键")
+        case .voice: return String(localized: "声音")
+        case .general: return String(localized: "通用")
+        case .phone: return String(localized: "手机上也能用")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .start: return "flag.checkered"
+        case .ai: return "sparkles"
+        case .permissions: return "lock.shield"
+        case .keys: return "keyboard"
+        case .voice: return "speaker.wave.2"
+        case .general: return "gearshape"
+        case .phone: return "iphone"
         }
     }
 }

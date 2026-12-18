@@ -1,0 +1,6 @@
+{
+ "NSMicrophoneUsageDescription": "你對 Typefly Desk 說話時，它會聆聽。打開喚醒詞後，它也會留意有沒有人叫它的名字。語音只在這台 Mac 上轉成文字，不上傳、不儲存。",
+ "NSDesktopFolderUsageDescription": "你把這裡的檔案放入嚮導，或在問題裡提到它們時，Typefly Desk 會讀取這些檔案，讓任務能使用其中的內容（讀到的內容會傳給你的 AI 服務來完成任務）。你對它建議的指令按下「執行」時，它也會讀取這個檔案夾。",
+ "NSDocumentsFolderUsageDescription": "Typefly Desk 會把你儲存的做法和任務產生的檔案，放在這裡的「Typefly 做法」和「Typefly 成果」檔案夾。只有在你把這裡的其他檔案放入嚮導、在問題裡提到它們，或對它建議的指令按下「執行」時，它才會讀取；讀到的內容會傳給你的 AI 服務來完成任務。",
+ "NSDownloadsFolderUsageDescription": "任務下載了東西之後，Typefly Desk 會把新檔案拷貝到該任務的成果檔案夾（原始檔案留在這裡）。只有在你把這裡的其他檔案放入嚮導、在問題裡提到它們，或對它建議的指令按下「執行」時，它才會讀取；讀到的內容會傳給你的 AI 服務來完成任務。"
+}
