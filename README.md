@@ -41,7 +41,7 @@ Press Esc at any time to stop.
 From [Releases](https://github.com/tanktangmold/typefly-desk/releases/latest):
 
 - **Windows**: `Typefly-Desk-Windows-<version>.zip`. Unzip, double-click “安装 Typefly Desk.cmd”; it opens Get Started when done.
-- **macOS**: `Typefly-Desk-Mac-<version>.zip`. Unzip and drag Typefly Desk to Applications. It is not notarized yet: if macOS blocks the first launch, open System Settings › Privacy & Security and click “Open Anyway”.
+- **macOS**: `Typefly-Desk-Mac-<version>.zip`. Unzip, drag Typefly Desk to Applications and open it. Signed with Developer ID and notarized by Apple.
 
 ## Give other AI hands (MCP)
 
