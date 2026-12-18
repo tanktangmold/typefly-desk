@@ -290,6 +290,10 @@ final class ScreenGuide: NSObject {
     private var asking: GuideStep?
     /// 做完以后给你看的「做了这些」：向导做过的、你点过的步骤（滚动不算）
     private var doneSays: [String] = []
+    /// 长任务（LongTask.swift）：清单、原文、页面编号；在改清单；向导重开后点了「接着做」的那个
+    private var long: LongTaskState?
+    private var longEditing = false
+    private var longResume: LongTaskState?
     /// 在等你回答（计划里的问题、做到一半问你的）：说的、打的字是回答，不是新问题
     private var answering: Bool { awaitingPlan || asking != nil }
 
@@ -642,6 +646,7 @@ final class ScreenGuide: NSObject {
             return
         }
         bySpeech = true
+        UserLanguage.note(t)
         keepPointing(t)
         if let command, !(answering && command != .quit) {
             obey(command)
@@ -718,11 +723,11 @@ final class ScreenGuide: NSObject {
     }
 
     /// 「好的」：跟着你说的语言
-    static func yes(_ text: String) -> String { ReplyStyle.current.yes(Speaker.language(of: text)) }
+    static func yes(_ text: String) -> String { ReplyStyle.current.yes(UserLanguage.current) }
 
     /// 做到下一步：「好的，把库存改成 20」
     private func sayStep(_ text: String) {
-        let lead = doneSays.isEmpty ? "" : Self.yes(text).dropLast() + (Speaker.language(of: text).hasPrefix("zh") || Speaker.language(of: text).hasPrefix("ja") ? "，" : ", ")
+        let lead = doneSays.isEmpty ? "" : Self.yes(text).dropLast() + (UserLanguage.current.hasPrefix("zh") || UserLanguage.current.hasPrefix("ja") ? "，" : ", ")
         say(lead + text, .step)
     }
 
@@ -736,6 +741,7 @@ final class ScreenGuide: NSObject {
         if empty { return }
         // 打字问的：不开口，也不听了
         typedInstead()
+        UserLanguage.note(text)
         ask(text)
     }
 
@@ -856,6 +862,7 @@ final class ScreenGuide: NSObject {
             return
         }
         // 上次停下的任务还在：先问要不要接着做（不开麦克风）
+        if ScreenShot.onlyWindow == nil || Self.offerSavedForTest, let l = LongTaskState.load() { showLongResume(l); return }
         if ScreenShot.onlyWindow == nil || Self.offerSavedForTest, let saved = PausedTask.load() { showSavedTask(saved); return }
         // 第一次用：缺了权限先一步一步打开（都打开了就不摆，记下来以后也不摆）
         if ScreenShot.onlyWindow == nil && !SetupGuide.seen {
@@ -910,6 +917,9 @@ final class ScreenGuide: NSObject {
         let wasActive = active
         DrawBoard.shared.putAway()
         active = false
+        long = nil
+        longEditing = false
+        longResume = nil
         // 放进来的文件：关掉向导就不留（内容只在内存里）
         if !files.isEmpty {
             for f in files { f.reading?.cancel() }
@@ -1235,6 +1245,13 @@ final class ScreenGuide: NSObject {
             resumeFromFile = false
             guideLog.notice("stopped task: dropped")
         }
+        // 长任务：你点了「结束」就是不做了：清单、原文、页面编号和看到哪都删掉（只有关掉、停下的才留着接着做）
+        if long != nil {
+            LongTaskState.clear()
+            long = nil
+            longEditing = false
+            guideLog.notice("long task: ended by the user, checklist and page labels deleted")
+        }
         guard endSummary() != nil else { end(); return }
         if doing {
             ending = true
@@ -1368,6 +1385,8 @@ final class ScreenGuide: NSObject {
         guard !q.isEmpty else { return }
         // 点了结果上的「改名」：打的是做法的新名字
         if let r = renaming { renameRecipe(r, to: q); return }
+        // 在改长任务的清单：打的是改过的清单
+        if longEditing { longEdited(q); return }
         // 向导在等你回答它的问题：这是回答，不是新问题
         if awaitingPlan { answerPlan(q); return }
         if asking != nil { answerQuestion(q); return }
@@ -1386,13 +1405,13 @@ final class ScreenGuide: NSObject {
         }
         // 你说的就是一个技能的名字（「下载账单」「帮我跑一下下载账单」「用技能 下载账单」）：摆出这个技能的计划，你点开始再做。
         // 名字不对就去「我的技能」里改名（用户 12-18：默认起的名字和想做的不一样时，改了名字小飞才认得）
-        if recipeStarting == nil, renaming == nil, let r = GuideRecipe.matching(q, among: GuideRecipe.all()) {
+        if recipeStarting == nil, renaming == nil, longResume == nil, let r = GuideRecipe.matching(q, among: GuideRecipe.all()) {
             guideLog.notice("ask: matches a skill by name")
             runRecipe(r)
             return
         }
         // 说的是历史记录里你起的名字：照那条「要做的事」再做一遍
-        if recipeStarting == nil, !fromHistoryName {
+        if recipeStarting == nil, !fromHistoryName, longResume == nil {
             let named = TaskHistory.load().filter { !$0.name.isEmpty }
             if let k = NameMatch.pick(q, names: named.map(\.name)) {
                 guideLog.notice("ask: matches a named history entry")
@@ -1524,6 +1543,9 @@ final class ScreenGuide: NSObject {
         // 「指给我看」「一起做」：悄悄记下你自己真的做了哪些（存成技能时按你做的存；和 Windows 0.6.3 一样）
         startUserRec(mode: mode)
         if let hook = Self.onAskForTest { hook(q); return }
+        // 问了新的：手上的长任务放下（存在本机的留着，下次打开向导还问你要不要接着做）
+        long = nil
+        longEditing = false
         plan = nil
         planPicks = [:]
         pendingFill = nil
@@ -1558,6 +1580,9 @@ final class ScreenGuide: NSObject {
             let next = { [weak self] in
                 guard let self else { return }
                 if self.recipeRun == nil && self.startDrawing(q) { return }
+                // 长任务：上次存下的接着做；新的先读完再拆清单（短任务照旧走下面快的路）
+                if let l = self.longResume { self.longResume = nil; self.resumeLong(l); return }
+                if self.recipeRun == nil, let why = LongTask.reason(q, files: !self.files.isEmpty) { self.startLong(why); return }
                 if self.recipeRun != nil { self.startRecipeRun() } else if mode == .goal && Self.liveOn && self.files.isEmpty && self.folders.isEmpty && !LiveSteps.needsPlan(q) {
                     // 不用先列计划的：看一眼就直接开始
                     self.plan = GuidePlan()
@@ -1816,6 +1841,12 @@ final class ScreenGuide: NSObject {
                 self.looking = false
                 // 要交成果、没说做成什么：问一句「做成什么样？」（AI 没问的话向导自己加上；和 Windows 0.6.6 一样）
                 made.askFormat()
+                if made.long, self.long == nil, self.recipeRun == nil {
+                    self.looking = false
+                    guideLog.notice("plan: the AI says this is a long task")
+                    self.startLong("ai plan")
+                    return
+                }
                 self.plan = made
                 guideLog.notice("plan: \(made.steps.count) steps, \(made.questions.count) questions, \(made.changes.count) changes, \(made.route, privacy: .public), result \(made.output.isEmpty ? "-" : made.output, privacy: .public)")
                 if made.questions.isEmpty { self.confirmPlan(nil); return }
@@ -2461,7 +2492,7 @@ final class ScreenGuide: NSObject {
             return
         }
         // 接着做停下的任务、改了要求：按现在的目标重新看你要什么、不要什么（放进来的文件里的字不算你说的）
-        if Self.mode == .goal, recipeRun == nil, Self.liveOn { Asked.follow(Attachments.without(self.goal), full: true) } else { Asked.full = false }
+        if Self.mode == .goal, recipeRun == nil, Self.liveOn { Asked.follow(LongTask.without(Attachments.without(self.goal)), full: true) } else { Asked.full = false }
         followWindow()
         // 窗口收起来了：放回来；关掉了：换到现在开着的窗口。不停下来等你
         if Asked.full, let t = taskWindow {
@@ -2494,6 +2525,8 @@ final class ScreenGuide: NSObject {
         // 小条上的名字（和 Windows 0.6.4 一样）：任务窗口不在最前面是「后台做：第 k 步」，「帮我做」是「帮我做：第 k 步」
         if Self.autoWanted {
             panel.runTitle = !front ? String(localized: "后台做") : Self.mode == .goal ? String(localized: "帮我做") : ""
+            // 长任务：第几条
+            if let l = long, l.started { panel.runTitle = String(localized: "第 \(l.current + 1)/\(l.items.count) 条") }
         }
         // 浏览器整个被挡住时不再画网页：截到的是挡住之前的样子
         let covered = !front && taskWindow.map { WindowList.fullyCovered($0.id) && WindowList.drawsWeb($0.pid) } == true
@@ -2678,6 +2711,13 @@ final class ScreenGuide: NSObject {
                     self.totalSteps = max(0, self.totalSteps - 1)
                     self.runSteps = max(0, self.runSteps - 1)
                     self.lookAgain()
+                    return
+                }
+                // AI 第一眼就说这是长任务（要先读完一大段字才知道怎么做）：先读、拆清单
+                if step.longTask, self.long == nil, self.history.isEmpty, self.recipeRun == nil {
+                    self.dropQueued()
+                    guideLog.notice("step \(n): the AI says this is a long task")
+                    self.startLong("ai")
                     return
                 }
                 guideLog.notice("step \(n): kind \(step.kind?.rawValue ?? "none", privacy: .public)\(step.scroll.map { " " + $0.rawValue } ?? "", privacy: .public), done \(step.done), target \(step.target != nil), page \(step.openURL != nil), text \(step.text.count) chars\(front ? "" : covered ? ", background (covered)" : ", background", privacy: .public); \(texts.count) texts, \(items.count) items on screen")
@@ -2972,6 +3012,7 @@ final class ScreenGuide: NSObject {
             guideLog.notice("shown: answer only")
             current = nil
             clearPoint()
+            if longItemDone(step.say) { return }
             if Self.mode == .goal { result(step.say); return }
             finished = true
             finishedAt = Date()
@@ -4547,6 +4588,8 @@ final class ScreenGuide: NSObject {
         current = nil
         clearPoint()
         buddy.state = .idle
+        // 长任务：这一条做好了，接着做下一条（最后一条做完 finishLong 再来这里）
+        if longItemDone(text) { return }
         if Self.mode == .goal { result(text); return }
         if moreWords { lookAgain(); return }
         finished = true
@@ -4783,6 +4826,14 @@ final class ScreenGuide: NSObject {
         current = nil
         clearPoint()
         let p = PausedTask()
+        // 长任务：只停这一条（不存成「停下的任务」：清单存着）
+        if let l = long, l.started, l.items.indices.contains(l.current) {
+            p.goal = goal
+            p.goalShown = goalShown
+            p.steps = totalSteps
+            longStuck(reason, p)
+            return
+        }
         // 文件内容不存（只存你说的和计划）；接着做时文件还在就接上
         p.goal = Attachments.without(goal)
         p.goalShown = goalShown
@@ -4909,6 +4960,398 @@ final class ScreenGuide: NSObject {
         history.append("The user asked the guide to try a different way: do not repeat the last actions; if a picker or a click did not work, "
                        + "type the value into the field instead, or use another control.")
         noteLines += 1
+    }
+
+    // MARK: 长任务（LongTask.swift）：先读完原文 → 拆成清单（你可以改）→ 一条一条做；页面、文件编号；卡住只停这一条；存在本机接着做
+
+    /// 测试用：清单摆出来了；回页面的路；带着清单开始问的那一句
+    static var onLongChecklistForTest: (() -> Void)?
+    static var onLongMoveForTest: ((LongPages.Move, String) -> Void)?
+    var longForTest: LongTaskState? { long }
+    var taskWindowForTest: TaskWindow? { taskWindow }
+
+    /// 开始：只读不改，读完原文；问一次 AI 拆清单；摆出来等你点「开始」
+    private func startLong(_ why: String) {
+        guard active, !ending else { return }
+        task?.cancel()
+        current = nil
+        clearPoint()
+        guideLog.notice("long task (\(why, privacy: .public)): reading everything first")
+        let l = LongTaskState()
+        l.goal = LongTask.without(Attachments.without(goalShown))
+        l.mode = Self.mode.rawValue
+        long = l
+        buddy.state = .thinking
+        panel.setRun(canPause: false, step: 0, max: 0)
+        panel.showBusy(String(localized: "长任务：先把要照着做的内容读完（只读，不点会改东西的）…"))
+        let w = taskWindow
+        let title = shortTitle(w)
+        let front = taskInFront()
+        let given = files
+        looking = true
+        task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for f in given {
+                var lbl = LongLabel()
+                lbl.kind = "file"
+                lbl.n = l.labels.filter { $0.kind == "file" }.count + 1
+                lbl.name = f.name
+                lbl.path = f.url.path
+                l.labels.append(lbl)
+            }
+            let page = w == nil ? nil : await self.longNote(window: w)
+            let named = page.map { $0.name.isEmpty ? $0.title : $0.name } ?? ""
+            let g = await LongGather.gather(window: w, title: named.isEmpty ? title : named, files: given, goal: self.goalShown, front: front)
+            guard !Task.isCancelled, self.active, self.long === l else { return }
+            if !g.expanded.isEmpty, let i = l.labels.firstIndex(where: { $0.kind != "file" }) { l.labels[i].expanded = Array(g.expanded.prefix(4)) }
+            l.source = g.text
+            l.sourceChars = g.total
+            l.origin = g.origin.joined(separator: "\n")
+            if l.source.isEmpty {
+                l.source = l.goal
+                l.sourceChars = l.goal.count
+                l.origin = String(localized: "你写的要求")
+            }
+            guideLog.notice("long task: read \(g.total) chars from \(g.origin.count) sources")
+            self.panel.showBusy(String(localized: "读完了（\(l.sourceChars) 字），正在拆成一条一条的清单…"))
+            do {
+                let (items, summary) = try await LongSplitter.split(goal: l.goal, source: l.source, origin: l.origin, labels: l.labels)
+                guard !Task.isCancelled, self.active, self.long === l else { return }
+                l.items = items.isEmpty ? [LongItem(action: l.goal)] : items
+                l.summary = summary
+                l.save()
+                self.looking = false
+                guideLog.notice("long task: \(l.items.count) items")
+                self.showLongChecklist()
+            } catch is CancellationError {
+            } catch {
+                guard self.active, self.long === l else { return }
+                self.looking = false
+                self.buddy.state = .idle
+                self.showError(error)
+            }
+        }
+    }
+
+    /// 清单：开始 / 改清单 / 看原文。「帮我做」照「不回的时候」：直接做、倒计时
+    private func showLongChecklist() {
+        guard let l = long else { return }
+        buddy.state = .idle
+        let text = LongTask.checklistText(l) + "\n\n" + String(localized: "点「开始」一条一条做；「改清单」可以删、改、加。")
+        panel.showCard(text, pill: String(localized: "长任务 · 清单"), headline: String(localized: "先读完了，拆成 \(l.items.count) 条"), actions: [
+            GuidePanel.CardAction(title: String(localized: "开始"), primary: true) { [weak self] in self?.startLongItems() },
+            GuidePanel.CardAction(title: String(localized: "改清单")) { [weak self] in self?.editLongChecklist() },
+            GuidePanel.CardAction(title: String(localized: "看原文")) { [weak self] in self?.showLongSource() },
+        ])
+        Self.onLongChecklistForTest?()
+        if Self.mode == .goal && !l.started {
+            if panel.autoWait == 2 && Self.autoAnswers == nil { startLongItems(); return }
+            if panel.autoWait == 1 { panel.countDown(String(localized: "开始"), seconds: Self.autoSeconds) }
+        }
+    }
+
+    private func editLongChecklist() {
+        guard let l = long else { return }
+        longEditing = true
+        panel.editField(LongTask.editText(l), prompt: String(localized: "一行一条：去哪里 | 做什么 | 做成什么样（删一行就是删掉，加一行就是加），改好按回车"))
+    }
+
+    private func longEdited(_ text: String) {
+        longEditing = false
+        panel.setFieldPrompt(nil)
+        guard let l = long else { return }
+        let open = l.items.filter(\.open)
+        let edited = LongTask.parseEdited(text, old: open)
+        if !edited.isEmpty { l.items = l.items.filter { !$0.open } + edited }
+        guideLog.notice("long task: checklist edited, \(l.items.count) items")
+        l.save()
+        panel.showHeard(goalShown)
+        showLongChecklist()
+    }
+
+    private func showLongSource() {
+        guard let l = long else { return }
+        var text = String(l.source.prefix(2500))
+        if l.source.count > 2500 { text += "\n…" }
+        text += "\n\n" + String(localized: "（原文一共 \(l.sourceChars) 字，出处：\(l.origin.replacingOccurrences(of: "\n", with: "、"))）")
+        panel.showCard(text, pill: String(localized: "任务原文"), actions: [
+            GuidePanel.CardAction(title: String(localized: "回到清单"), primary: true) { [weak self] in self?.showLongChecklist() },
+        ])
+    }
+
+    private func startLongItems() {
+        guard let l = long, let k = l.firstOpen else { return }
+        panel.stopCountdown()
+        l.started = true
+        l.save()
+        runLongItem(k)
+    }
+
+    /// 做一条：要上传的还没文件先等你放；回到这条说的页面（找到它，滚回看到的地方）；带着这条的原文、清单、记下的值，走原来那条路
+    private func runLongItem(_ k: Int) {
+        guard active, let l = long, l.items.indices.contains(k) else { return }
+        l.current = k
+        l.started = true
+        l.items[k].stuck = false
+        l.save()
+        let it = l.items[k]
+        if !it.upload.isEmpty && files.isEmpty { showLongUpload(k); return }
+        task?.cancel()
+        unpause()
+        let n = l.items.count
+        let text = String(localized: "第 \(k + 1)/\(n) 条：\(it.action)")
+        guideLog.notice("long task: item \(k + 1) of \(n)")
+        buddy.state = .thinking
+        if Self.mode == .goal {
+            syncModeUI(running: true)
+            panel.setRun(canPause: true, step: max(1, totalSteps), max: runMax())
+            panel.runQuietly(text)
+        } else {
+            panel.setRun(canPause: Self.autoWanted, step: max(1, totalSteps), max: runMax())
+            panel.showBusy(text)
+        }
+        task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for f in self.files { await f.reading?.value }
+            let note = await self.longGoTo(it.page)
+            guard !Task.isCancelled, self.active, self.long === l else { return }
+            let block = self.files.isEmpty && self.folders.isEmpty ? "" : Attachments.forAI(self.files, folders: self.folders)
+            self.goal = LongTask.itemGoal(l, k, files: block)
+            self.history = note.map { [$0] } ?? []
+            self.noteLines = note == nil ? 0 : 1
+            self.scrollLines = 0
+            self.stepOffset = 0
+            self.stepCount = 0
+            self.runSteps = 0
+            self.noChangeRun = 0
+            self.sameInARow = 0
+            self.lastAuto = nil
+            self.otherWays = 0
+            self.pendingFill = nil
+            self.asking = nil
+            self.plan = nil
+            self.finished = false
+            self.resetLooks()
+            self.resetScrolling()
+            self.later(0.3) { [weak self] in self?.lookAgain() }
+        }
+    }
+
+    /// 要上传的文件还没放进来：请你拖进来（或点 📎），再点「继续」（用原来的放入文件、上传的路）
+    private func showLongUpload(_ k: Int) {
+        guard let l = long else { return }
+        buddy.state = .idle
+        panel.setRun(canPause: false, step: 0, max: 0)
+        let text = String(localized: "第 \(k + 1)/\(l.items.count) 条要上传：\(l.items[k].upload)。") + "\n"
+            + String(localized: "把文件拖进来（或点 📎 选），再点「继续」。")
+        panel.showCard(text, pill: String(localized: "等你放文件"), actions: [
+            GuidePanel.CardAction(title: String(localized: "继续"), primary: true) { [weak self] in
+                guard let self else { return }
+                if self.files.isEmpty { self.showLongUpload(k) } else { self.runLongItem(k) }
+            },
+            GuidePanel.CardAction(title: String(localized: "跳过这条")) { [weak self] in self?.skipLongItem() },
+        ])
+        if panel.collapsed { panel.expand(byUser: false) }
+        guideLog.notice("long task: item \(k + 1) needs a file to upload, asking the user")
+    }
+
+    /// AI 说这一条做好了：打勾，记一句结果、带走的值、这一页看到哪；接着做下一条（都做完了：小结）
+    private func longItemDone(_ text: String?) -> Bool {
+        guard let l = long, l.started, l.items.indices.contains(l.current), l.items[l.current].open else { return false }
+        let k = l.current
+        var said = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let tick = said.firstIndex(of: "✓"), said.distance(from: said.startIndex, to: tick) < 8 {
+            said = String(said[said.index(after: tick)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if said == "…" { said = "" }
+        l.items[k].done = true
+        l.items[k].stuck = false
+        l.items[k].result = String(said.prefix(200))
+        for (name, value) in LongTask.values(in: said, wanted: l.items[k].gives) { l.setValue(name, value) }
+        l.save()
+        current = nil
+        clearPoint()
+        guideLog.notice("long task: item \(k + 1) done (\(l.doneCount)/\(l.items.count))")
+        let window = taskWindow
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let lbl = await self.longNote(window: window), l.items[k].page.isEmpty { l.items[k].page = lbl.tag; l.save() }
+            guard self.active, self.long === l else { return }
+            if let next = l.firstOpen {
+                self.panel.showBusy(String(localized: "✓ 第 \(k + 1)/\(l.items.count) 条做好了，接着做第 \(next + 1) 条…"))
+                self.later(0.5) { [weak self] in self?.runLongItem(next) }
+            } else {
+                self.finishLong()
+            }
+        }
+        return true
+    }
+
+    /// 都做完了（打勾的、跳过的）：清单、结果、记下的值当成结果；本机存的长任务删掉
+    private func finishLong() {
+        guard let l = long else { return }
+        let skipped = l.items.filter(\.skipped).count
+        var text = String(localized: "长任务做完了：\(l.doneCount) 条做好") + (skipped > 0 ? String(localized: "，跳过 \(skipped) 条") : "")
+        for (i, it) in l.items.enumerated() {
+            text += "\n\(it.done ? "✓" : "–") \(i + 1). \(it.action)" + (it.result.isEmpty ? "" : " → \(it.result)")
+        }
+        if !l.values.isEmpty { text += "\n" + String(localized: "记下的值：") + l.values.map { "\($0[0]) = \($0[1])" }.joined(separator: "；") }
+        goal = l.goal + "\n(Long task: the guide did the checklist item by item: "
+            + l.items.enumerated().map { "\($0.offset + 1). \($0.element.action) [\($0.element.done ? "done" : "skipped")]" }.joined(separator: "; ") + ")"
+        LongTaskState.clear()
+        long = nil
+        guideLog.notice("long task: all items finished")
+        finish(text, seconds: 6)
+    }
+
+    /// 这一条卡住了：只停这一条。换个办法 / 再试一次 / 跳过这条
+    private func longStuck(_ reason: String, _ p: PausedTask) {
+        guard let l = long else { return }
+        l.items[l.current].stuck = true
+        l.save()
+        pausedTask = p
+        resumeFromFile = false
+        buddy.state = .idle
+        panel.setRun(canPause: false, step: 0, max: 0)
+        let text = String(localized: "第 \(l.current + 1)/\(l.items.count) 条卡住了：") + (reason.isEmpty ? String(localized: "没在往前走。") : reason)
+            + "\n\n" + LongTask.checklistText(l)
+        panel.showCard(text, pill: String(localized: "这一条卡住了"), actions: [
+            GuidePanel.CardAction(title: String(localized: "换个办法"), primary: true) { [weak self] in self?.otherWay() },
+            GuidePanel.CardAction(title: String(localized: "再试一次")) { [weak self] in self?.continueTask() },
+            GuidePanel.CardAction(title: String(localized: "跳过这条")) { [weak self] in self?.skipLongItem() },
+        ])
+        if panel.collapsed { panel.expand(byUser: false) }
+        guideLog.notice("long task: item \(l.current + 1) stuck, the other items wait")
+        Self.onStoppedForTest?()
+    }
+
+    private func skipLongItem() {
+        guard let l = long, l.items.indices.contains(l.current) else { return }
+        pausedTask = nil
+        l.items[l.current].skipped = true
+        l.items[l.current].stuck = false
+        l.items[l.current].result = String(localized: "跳过了")
+        l.save()
+        guideLog.notice("long task: item \(l.current + 1) skipped")
+        if let next = l.firstOpen { runLongItem(next) } else { finishLong() }
+    }
+
+    /// 向导打开时，上次的长任务还没做完：接着做 / 不要了
+    private func showLongResume(_ l: LongTaskState) {
+        let k = (l.firstOpen ?? 0) + 1
+        let text = String(localized: "上次的长任务还没做完：「\(l.goal)」") + "\n"
+            + String(localized: "从第 \(k)/\(l.items.count) 条接着做（已做好 \(l.doneCount) 条）。") + "\n\n" + LongTask.checklistText(l)
+        panel.showCard(text, pill: String(localized: "长任务 · 还没做完"), actions: [
+            GuidePanel.CardAction(title: String(localized: "接着做"), primary: true) { [weak self] in self?.resumeLongPressed(l) },
+            GuidePanel.CardAction(title: String(localized: "不要了")) { [weak self] in
+                LongTaskState.clear()
+                guideLog.notice("long task: the user dropped the saved one")
+                self?.panel.showMessage(String(localized: "好，上次的长任务不要了。"), kind: .info)
+            },
+        ])
+        guideLog.notice("the saved long task is still there: item \(k) of \(l.items.count)")
+    }
+
+    private func resumeLongPressed(_ l: LongTaskState) {
+        let m = GuideMode(rawValue: l.mode) ?? .goal
+        if Self.mode != m { Self.mode = m }
+        panel.setMode(m)
+        longResume = l
+        ask(l.goal)
+    }
+
+    /// 接着做：清单还没开始的摆清单，开始过的从第一条没做好的接着做
+    private func resumeLong(_ l: LongTaskState) {
+        long = l
+        guideLog.notice("long task: going on from the saved checklist")
+        if l.started, let k = l.firstOpen { runLongItem(k) } else { showLongChecklist() }
+    }
+
+    /// 记下（或更新）任务窗口现在这一页的编号和看到哪。新的网址 / 文件 / 窗口给一个新编号（页面2、文件1…，最多 20 个）
+    @MainActor @discardableResult
+    private func longNote(window: TaskWindow?, knownURL: String? = nil, spot: Bool = true) async -> LongLabel? {
+        guard let l = long, let w = window else { return nil }
+        let env = LongEnv.real
+        let (u0, title, path) = await AX.run { (env.url(w), env.title(w), env.path(w)) }
+        let url = u0 ?? knownURL ?? ""
+        var i = l.labels.firstIndex { ($0.kind == "page" && LongPages.sameURL($0.url, url))
+            || ($0.kind == "file" && path != nil && ($0.path as NSString).standardizingPath == (path! as NSString).standardizingPath) }
+        if i == nil, url.isEmpty, path == nil { i = l.labels.firstIndex { $0.kind == "window" && $0.title == title && $0.pid == w.pid } }
+        if i == nil {
+            guard l.labels.count < 20 else { return nil }
+            var lbl = LongLabel()
+            lbl.kind = !url.isEmpty ? "page" : path != nil ? "file" : "window"
+            lbl.n = l.labels.filter { $0.kind == lbl.kind }.count + 1
+            lbl.url = url
+            lbl.path = path ?? ""
+            lbl.name = String(title.prefix(40))
+            l.labels.append(lbl)
+            i = l.labels.count - 1
+            guideLog.notice("long task: numbered a new \(lbl.kind, privacy: .public) (\(lbl.tag, privacy: .public))")
+        }
+        guard let k = i else { return nil }
+        l.labels[k].window = w.id
+        l.labels[k].pid = w.pid
+        if !title.isEmpty { l.labels[k].title = title }
+        if spot && w == taskWindow { LongPages.spot(&l.labels[k], items: lastItems, window: w, url: url, env: env) }
+        l.save()
+        return l.labels[k]
+    }
+
+    /// 回到这一条说的页面（页面2 / 文件1）：先记下现在这一页看到哪；按网址、标题、路径在开着的标签、窗口里找（你挪过、关过都算），
+    /// 找到了换过去、拿到它那个 App 的最前面，滚回上次看到的那行字；关掉了就重新打开。返回给 AI 的一句（nil：没换）
+    @MainActor private func longGoTo(_ tag: String) async -> String? {
+        guard let l = long, !tag.isEmpty, let lbl = l.label(tag) else { return nil }
+        await longNote(window: taskWindow)
+        let env = LongEnv.real
+        let cur = taskWindow
+        let mv = await AX.run { LongPages.move(to: lbl, current: cur, env: env) }
+        var how = ""
+        switch mv {
+        case .stay:
+            how = "it is the page in front of the guide now"
+        case .window(let w, let raise):
+            if raise { await AX.run { env.raise(w) } }
+            switchTask(to: w, why: "back to \(lbl.tag)")
+            knownWindows = WindowList.ids(of: w.pid)
+            how = "found it in another window"
+        case .tab(let w, _):
+            switchTask(to: w, why: "back to \(lbl.tag) (tab)")
+            knownWindows = WindowList.ids(of: w.pid)
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            how = "switched to its tab"
+        case .reopen(let s):
+            if lbl.kind == "page" {
+                let ok = await openPage(s)
+                how = ok ? "it had been closed, the guide opened it again" : "it had been closed and could not be opened again: use open_page \(s)"
+            } else {
+                NSWorkspace.shared.open(URL(fileURLWithPath: s))
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if let w = await AX.run({ env.windows().first { LongPages.matches(lbl, $0, env: env) } }) {
+                    switchTask(to: w, why: "reopened \(lbl.tag)")
+                    knownWindows = WindowList.ids(of: w.pid)
+                }
+                how = "it had been closed, the guide opened the file again"
+            }
+        case .none:
+            how = "the guide could not find it; find it on screen or open it"
+        }
+        Self.onLongMoveForTest?(mv, lbl.tag)
+        // 回到上次看到的地方：那行字滚进来；找不到那行字就按滚到的百分比
+        var spot = ""
+        if mv != .none, let w = taskWindow {
+            let anchor = lbl.anchor, frac = lbl.fraction
+            let back = await AX.run { () -> String in
+                if !anchor.isEmpty && env.reveal(w, anchor) { return "scrolled back to \"\(anchor.prefix(60))\"" }
+                if frac >= 0 && env.scrollTo(w, frac) { return "scrolled back to where it was" }
+                return ""
+            }
+            spot = back
+            if lbl.listPage > 0 { spot += (spot.isEmpty ? "" : "; ") + "it was on list page \(lbl.listPage): go back to that page if the list shows another" }
+            if !lbl.expanded.isEmpty { spot += (spot.isEmpty ? "" : "; ") + "these parts were open: " + lbl.expanded.joined(separator: ", ") }
+        }
+        guideLog.notice("long task: back to \(lbl.tag, privacy: .public) (\(how, privacy: .public))")
+        return "The guide went back to \(lbl.forAI): \(how)" + (spot.isEmpty ? "." : "; \(spot).")
     }
 
     // MARK: 做完以后：自评分、存任务记录；开发模式下的改进建议（和 Windows 0.5.2 一样）
@@ -5612,6 +6055,8 @@ final class ScreenGuide: NSObject {
                     self.history.append(step.say + Self.noSearchLine)
                 }
             } else if open {
+                // 长任务：要开新的一页了，先记下这一页看到哪（回来时滚回这里）
+                if self.long != nil { await self.longNote(window: self.taskWindow) }
                 let ok = await self.openPage(step.text)
                 // 开的时候按了「结束」、问了新的：不再记、不再看
                 guard !Task.isCancelled, self.active else { self.doing = false; return }
@@ -5680,7 +6125,7 @@ final class ScreenGuide: NSObject {
     /// 以后在向导自己的这个窗口里做：以前自己开的那个关掉（只关它自己开的）；任务窗口换过去；
     /// 这个浏览器现在开着的窗口都记成「做之前就有」（你的窗口不当成向导点出来的新窗口）
     @MainActor private func useOwnWindow(_ own: TaskWindow, url: String) async {
-        if let old = ownWindow, old != own {
+        if let old = ownWindow, old != own, long == nil {
             let closed = await AX.run { OwnWindow.close(old) }
             guideLog.notice("own window: the old one \(closed ? "closed" : "could not be closed", privacy: .public)")
         }
@@ -5692,6 +6137,8 @@ final class ScreenGuide: NSObject {
         windowsBeforeAction = WindowList.ids(of: own.pid)
         knownWindows = windowsBeforeAction
         frontBeforeAction = WindowList.front()?.id
+        // 长任务：新开的这一页给个编号（以前开的留着，回得去）
+        if long != nil { await longNote(window: own, knownURL: url, spot: false) }
     }
 
     // MARK: 提问框里的小图：正在做的窗口不在最前面时（后台查机票这类），摆一张它的小图，点一下拿到最前面（用户 12-18）
@@ -6371,6 +6818,7 @@ struct GuideStep {
     var dragToName = ""
     var progress = -1         // AI 估的：做完这一步，整件事做了百分之几（-1：说不准）
     var then: [[String: Any]] = []   // 同一屏接着要填的几个框（AI 一次给的）：照着做，不再问 AI（和 Windows 0.5.5 一样）
+    var longTask = false      // AI 说：这是长任务（要先读完一大段字），先读、拆清单（0.18.0）
 
     /// 向导实际怎么对待这一步：名字里有危险的词就不自动做（只有点了就会做事的东西才看名字：
     /// 一段长长的字、一条消息里有「购买」「删除」很正常，点开它只是打开）；要填密码、验证码、卡号的框不替你填。

@@ -2,7 +2,7 @@ namespace TypeflyGuide;
 
 internal static class Program
 {
-    public const string Version = "0.8.0";
+    public const string Version = "0.10.0";
 
     /// 界面线程：别的线程要动窗口时用 Ui.BeginInvoke
     public static Control Ui { get; private set; } = null!;
@@ -10,10 +10,12 @@ internal static class Program
     private const string AskEvent = @"Local\Typefly.Guide.Ask";
     private const string CloseEvent = @"Local\Typefly.Guide.Close";
     private const string QuitEvent = @"Local\Typefly.Guide.Quit";
+    private const string WelcomeEvent = @"Local\Typefly.Guide.Welcome";
 
-    /// TypeflyGuide.exe [--ask | --background | --close | --quit]
+    /// TypeflyGuide.exe [--ask | --background | --welcome | --close | --quit]
     ///   --ask（默认）：打开提问框；--background：开机时在后台等双击 Ctrl；--close：关掉提问框；--quit：退出
-    /// 测试：--self-test <目录>；--desk-test <目录>（只测自己接的 AI 和设置窗口）；--e2e <目录> --goal "…" --window "窗口标题" [--click] [--answer yes|no] [--fill yes|no] [--run yes|no] [--timeout 秒]
+    ///   --welcome：装好后安装程序用：在后台等着（和 --background 一样），再把设置窗口开在「开始使用」那一页
+    /// 测试：--self-test <目录>；--desk-test <目录>（只测自己接的 AI 和设置窗口）；--long-test <目录>（长任务：模拟的页面 + 假的 AI）；--e2e <目录> --goal "…" --window "窗口标题" [--click] [--answer yes|no] [--fill yes|no] [--run yes|no] [--timeout 秒]
     [STAThread]
     private static int Main(string[] args)
     {
@@ -40,6 +42,8 @@ internal static class Program
             File.WriteAllLines(args[1], lines);
             return 0;
         }
+        if (cmd == "--mcp") return McpRelay.Run();
+        if (cmd == "--mcp-selftest") return McpSelfTest.Run(args);
         if (cmd == "--serve") return SelfTest.Serve(args);
         if (cmd == "--history-test")
         {
@@ -47,7 +51,7 @@ internal static class Program
             ApplicationConfiguration.Initialize();
             return TaskHistoryForm.RunTest(args.Length > 1 ? args[1] : null);
         }
-        if (cmd is "--self-test" or "--e2e" or "--find-switch" or "--voice-test" or "--click-block" or "--ext-check" or "--desk-test")
+        if (cmd is "--self-test" or "--e2e" or "--find-switch" or "--voice-test" or "--click-block" or "--ext-check" or "--desk-test" or "--long-test")
         {
             ApplicationConfiguration.Initialize();
             Ui = new HostWindow(false);
@@ -61,6 +65,7 @@ internal static class Program
                     {
                         "--self-test" => await SelfTest.RunAsync(args),
                         "--desk-test" => await SelfTestDesk.RunAloneAsync(args),
+                        "--long-test" => await LongTaskTest.RunAsync(args),
                         "--find-switch" => await SelfTest.FindSwitchAsync(args),
                         "--voice-test" => await SelfTest.VoiceTestAsync(args),
                         "--click-block" => await SelfTest.ClickBlockAsync(args),
@@ -90,6 +95,7 @@ internal static class Program
         void Quit()
         {
             Guide.Shared.Close();
+            Mcp.Stop();
             tray?.Dispose();
             Application.ExitThread();
         }
@@ -99,7 +105,10 @@ internal static class Program
         // 浏览器扩展：装了向导就在本机等它连进来（你在自己的 Edge/Chrome 里加载扩展后，网页里的事都交给它做）
         Web.Trial = true;
         WebBridge.Start();
-        if (cmd != "--background") Ui.BeginInvoke(() => Guide.Shared.Start());
+        Mcp.StartIfOn();
+        if (cmd == "--welcome") Ui.BeginInvoke(() => DeskSettings.ShowNow("start"));
+        else if (cmd != "--background") Ui.BeginInvoke(() => Guide.Shared.Start());
+        if (cmd is "--background" or "--welcome") Ui.BeginInvoke(() => Guide.Shared.Prewarm());
         Application.Run();
         return 0;
     }
@@ -107,7 +116,7 @@ internal static class Program
     /// 已经在跑：叫它打开提问框（或者关掉、退出）
     private static void Signal(string cmd)
     {
-        var name = cmd switch { "--close" => CloseEvent, "--quit" => QuitEvent, "--background" => null, _ => AskEvent };
+        var name = cmd switch { "--close" => CloseEvent, "--quit" => QuitEvent, "--welcome" => WelcomeEvent, "--background" => null, _ => AskEvent };
         if (name == null) return;
         Native.AllowSetForegroundWindow(-1);   // 让它能把提问框放到最前面
         try
@@ -123,14 +132,16 @@ internal static class Program
         var ask = new EventWaitHandle(false, EventResetMode.AutoReset, AskEvent);
         var close = new EventWaitHandle(false, EventResetMode.AutoReset, CloseEvent);
         var quit = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEvent);
+        var welcome = new EventWaitHandle(false, EventResetMode.AutoReset, WelcomeEvent);
         var t = new Thread(() =>
         {
-            var all = new WaitHandle[] { ask, close, quit };
+            var all = new WaitHandle[] { ask, close, quit, welcome };
             while (true)
             {
                 int i = WaitHandle.WaitAny(all);
                 if (i == 0) Ui.BeginInvoke(() => Guide.Shared.Start());
                 else if (i == 1) Ui.BeginInvoke(() => Guide.Shared.Close());
+                else if (i == 3) Ui.BeginInvoke(() => DeskSettings.ShowNow("start"));
                 else
                 {
                     Ui.BeginInvoke(quitNow);

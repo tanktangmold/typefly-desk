@@ -2,13 +2,13 @@ namespace TypeflyGuide;
 
 /// 第一次用（和用的时候出了设置上的问题）：检查向导要的几样东西，缺什么就说清楚、给一个「去打开」，
 /// 打开那一页设置以后，向导用「指给我看」把要点的开关圈出来（隐私开关永远是你自己点，向导不替你拨）。
-internal enum SetupItem { AI, Capture, Microphone, Speech }
+internal enum SetupItem { AI, Capture, Microphone }
 
 internal sealed class SetupCheck
 {
     public SetupItem Item;
     public bool? Ok;               // null：看不出来（当成没问题）
-    public bool Required = true;   // 不是必须的（联机语音识别）：没开只是建议
+    public bool Required = true;   // 不是必须的：没开只是建议
     public string Name = "";
     public string Problem = "";    // 没好的时候说什么
     public string Fix = "";        // 怎么弄好（一句话，点哪里）
@@ -32,7 +32,6 @@ internal static class SetupChecks
         "让桌面应用访问你的麦克风", "让桌面应用访问麦克风", "允许桌面应用访问你的麦克风", "Let desktop apps access your microphone",
         "デスクトップ アプリにマイクへのアクセスを許可する",
     };
-    public static readonly string[] SpeechSwitches = { "在线语音识别", "联机语音识别", "Online speech recognition", "オンライン音声認識" };
 
     /// AI 服务接好了没有：自己接的看存下的设置；借键盘的问一下它在不在（没在跑会启动它，最多等 timeout）
     public static async Task<bool> AIReadyAsync(TimeSpan timeout, CancellationToken ct)
@@ -85,17 +84,6 @@ internal static class SetupChecks
             Switches = MicSwitches,
         });
 
-        list.Add(new SetupCheck
-        {
-            Item = SetupItem.Speech, Ok = Voice.OnlineSpeechOn(), Required = false, Name = L.T("联机语音识别"),
-            Problem = L.T("没开（建议打开：说话时字边说边出来；不开也能用，向导会改用 Win+H 那种语音输入）"),
-            Fix = L.T("在打开的「语音」设置里，把「联机语音识别」打开。"),
-            Url = "ms-settings:privacy-speech",
-            PointGoal = "在这一页把「联机语音识别」（Online speech recognition）开关打开。",
-            Why = L.T("打开后，你说话时字会边说边出来（建议，不开也能用）。"),
-            Action = L.T("点「打开设置」，向导把「联机语音识别」的开关圈给你，你自己拨一下。"),
-            Switches = SpeechSwitches,
-        });
         return list;
     }
 
@@ -135,7 +123,6 @@ internal static class SetupChecks
         switch (c.Item)
         {
             case SetupItem.Microphone: return Voice.MicrophoneAllowed();
-            case SetupItem.Speech: return Voice.OnlineSpeechOn();
             case SetupItem.Capture:
                 try
                 {

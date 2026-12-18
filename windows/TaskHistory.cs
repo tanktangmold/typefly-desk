@@ -10,8 +10,11 @@ namespace TypeflyGuide;
 
 /// 一条做成的任务（从 guide-tasks 里读出来的一行）
 internal sealed record TaskHistoryEntry(string File, string Line, DateTime? Time, string Goal, string Mode, string App,
-                                        IReadOnlyList<string> Steps, IReadOnlyList<string> Changes, double Seconds, int Score, string Reason)
+                                        IReadOnlyList<string> Steps, IReadOnlyList<string> Changes, double Seconds, int Score, string Reason, string Name = "")
 {
+    /// 列表里写的：你起了名字就写名字（和 Mac 一样）
+    public string Title => Name.Length > 0 ? Name : Goal;
+
     public string ModeName => Mode switch
     {
         "Point" => L.T("指给我看"),
@@ -35,7 +38,8 @@ internal sealed record TaskHistoryEntry(string File, string Line, DateTime? Time
     public string Detail()
     {
         var b = new StringBuilder();
-        b.Append(Goal).Append("\r\n");
+        b.Append(Title).Append("\r\n");
+        if (Name.Length > 0) b.Append(L.F("说「{0}」就再做一遍：", Name)).Append(Goal).Append("\r\n");
         var meta = new[] { TimeText, ModeName, App, Steps.Count > 0 ? L.F("{0} 步", Steps.Count) : "", Took }.Where(x => x.Length > 0);
         b.Append(string.Join(" · ", meta)).Append("\r\n");
         if (Changes.Count > 0)
@@ -53,7 +57,7 @@ internal sealed record TaskHistoryEntry(string File, string Line, DateTime? Time
     }
 
     public bool Matches(string q) =>
-        q.Length == 0 || new[] { Goal, App, ModeName }.Concat(Changes).Concat(Steps).Any(x => x.Contains(q, StringComparison.OrdinalIgnoreCase));
+        q.Length == 0 || new[] { Name, Goal, App, ModeName }.Concat(Changes).Concat(Steps).Any(x => x.Contains(q, StringComparison.OrdinalIgnoreCase));
 }
 
 internal static class TaskHistory
@@ -84,7 +88,7 @@ internal static class TaskHistory
                 var steps = (o["steps"] as JsonArray ?? new JsonArray()).Select(x => S(x?["say"])).Where(x => x.Length > 0).ToList();
                 var changes = (o["changes"] as JsonArray ?? new JsonArray()).Select(x => S(x)).Where(x => x.Length > 0).ToList();
                 double secs = o["seconds"] is JsonValue dv && dv.TryGetValue<double>(out var d) ? d : 0;
-                list.Add(new TaskHistoryEntry(file, line, time, goal, S(o["mode"]), S(o["app"]), steps, changes, secs, score, S(o["reason"])));
+                list.Add(new TaskHistoryEntry(file, line, time, goal, S(o["mode"]), S(o["app"]), steps, changes, secs, score, S(o["reason"]), S(o["name"]).Trim()));
             }
         }
         return list.OrderByDescending(e => e.Time ?? DateTime.MinValue).ToList();
@@ -112,6 +116,36 @@ internal static class TaskHistory
         catch (Exception ex) { Log.Write($"做过的事：删不了 0x{ex.HResult:X8}"); return false; }
     }
 
+    /// 编辑…（和 Mac 的 TaskHistory.edit 一样）：改名称（说这个名字就再做一遍）和要做的事。名称空着 = 去掉名字；要做的事不能空
+    public static bool Edit(TaskHistoryEntry e, string name, string goal)
+    {
+        var g = goal.Trim();
+        var n = name.Trim();
+        if (g.Length == 0) return false;
+        try
+        {
+            var lines = File.ReadAllLines(e.File, Encoding.UTF8).Where(l => l.Length > 0).ToList();
+            int i = lines.IndexOf(e.Line);
+            if (i < 0 || JsonNode.Parse(lines[i]) is not JsonObject o) return false;
+            o["goal"] = g;
+            if (n.Length == 0) o.Remove("name"); else o["name"] = n;
+            lines[i] = o.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+            var tmp = e.File + ".tmp";
+            File.WriteAllText(tmp, string.Join("\n", lines) + "\n", new UTF8Encoding(false));
+            File.Move(tmp, e.File, true);
+            Log.Write("做过的事：编辑了一条");
+            return true;
+        }
+        catch (Exception ex) { Log.Write($"做过的事：改不了 0x{ex.HResult:X8}"); return false; }
+    }
+
+    /// 你说的话是在叫哪条「做过的事」的名字（没有就 null）
+    public static TaskHistoryEntry? Named(string said)
+    {
+        var named = Load().Where(e => e.Name.Length > 0).ToList();
+        return NameMatch.Pick(said, named.Select(e => e.Name).ToList()) is int k ? named[k] : null;
+    }
+
     /// 全部删掉（连以前存下的没做成的那几行）
     public static void DeleteAll()
     {
@@ -133,7 +167,7 @@ internal sealed class TaskHistoryForm : Form
     private readonly Label count = new(), empty = new(), note = new();
     private readonly ListView list = new() { View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
     private readonly TextBox detail = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle };
-    private readonly Button delete = new(), deleteAll = new();
+    private readonly Button delete = new(), deleteAll = new(), edit = new();
     private List<TaskHistoryEntry> all = new(), shown = new();
 
     public static void ShowNow()
@@ -167,15 +201,17 @@ internal sealed class TaskHistoryForm : Form
         empty.AutoSize = true;
         empty.ForeColor = SystemColors.GrayText;
         delete.Text = L.T("删除这条");
+        edit.Text = L.T("编辑…");
         deleteAll.Text = L.T("全部删除");
         note.Text = L.T("向导做成一件事，就自动记在这里；取消、结束、没做完的不记。只存在这台电脑上，密码、验证码、卡号不记。");
         note.AutoSize = true;
         note.ForeColor = SystemColors.GrayText;
-        Controls.AddRange(new Control[] { search, count, list, empty, detail, delete, deleteAll, note });
+        Controls.AddRange(new Control[] { search, count, list, empty, detail, edit, delete, deleteAll, note });
 
         search.TextChanged += (_, _) => Fill();
         list.SelectedIndexChanged += (_, _) => ShowSelected();
         delete.Click += (_, _) => DeleteSelected();
+        edit.Click += (_, _) => EditSelected();
         deleteAll.Click += (_, _) => DeleteEverything();
         list.KeyDown += (_, e) => { if (e.KeyCode == Keys.Delete) { e.Handled = true; DeleteSelected(); } };
         Resize += (_, _) => Layout2();
@@ -196,7 +232,7 @@ internal sealed class TaskHistoryForm : Form
         shown = all.Where(e => e.Matches(q)).ToList();
         list.BeginUpdate();
         list.Items.Clear();
-        foreach (var e in shown) list.Items.Add(new ListViewItem(new[] { e.TimeText, e.Goal, e.ModeName, e.App }));
+        foreach (var e in shown) list.Items.Add(new ListViewItem(new[] { e.TimeText, e.Title, e.ModeName, e.App }));
         list.EndUpdate();
         count.Text = all.Count == 0 ? "" : L.F("共 {0} 条", all.Count);
         empty.Visible = all.Count == 0;
@@ -214,6 +250,40 @@ internal sealed class TaskHistoryForm : Form
         var e = Selected();
         detail.Text = e?.Detail() ?? "";
         delete.Enabled = e != null;
+        edit.Enabled = e != null;
+    }
+
+    /// 测试用：不弹窗，直接改
+    public static (string Name, string Goal)? EditAnswerForTest;
+
+    /// 「编辑…」：名称（说这个名字就再做一遍）+ 要做的事
+    private void EditSelected()
+    {
+        if (Selected() is not { } e) return;
+        string name, goal;
+        if (EditAnswerForTest is { } a) (name, goal) = a;
+        else
+        {
+            using var dlg = new Form
+            {
+                Text = L.T("编辑"), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false,
+                StartPosition = FormStartPosition.CenterParent, AutoScaleMode = AutoScaleMode.Dpi, Font = Font, ClientSize = new Size(460, 250),
+            };
+            var nameLabel = new Label { Text = L.T("名称"), AutoSize = true, Location = new Point(14, 18) };
+            var nameBox = new TextBox { Text = e.Name, PlaceholderText = L.T("比如：查东京机票"), Location = new Point(110, 14), Width = 330 };
+            var nameNote = new Label { Text = L.T("起了名字，以后说这个名字就再做一遍。"), AutoSize = true, ForeColor = SystemColors.GrayText, Location = new Point(110, 44) };
+            var goalLabel = new Label { Text = L.T("要做的事"), AutoSize = true, Location = new Point(14, 78) };
+            var goalBox = new TextBox { Text = e.Goal, Multiline = true, ScrollBars = ScrollBars.Vertical, Location = new Point(110, 74), Size = new Size(330, 110) };
+            var ok = new Button { Text = L.T("存好"), DialogResult = DialogResult.OK, Location = new Point(260, 200), Width = 86 };
+            var cancel = new Button { Text = L.T("取消"), DialogResult = DialogResult.Cancel, Location = new Point(354, 200), Width = 86 };
+            dlg.Controls.AddRange(new Control[] { nameLabel, nameBox, nameNote, goalLabel, goalBox, ok, cancel });
+            dlg.AcceptButton = ok;
+            dlg.CancelButton = cancel;
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            (name, goal) = (nameBox.Text, goalBox.Text);
+        }
+        if (goal.Trim().Length == 0) return;
+        if (TaskHistory.Edit(e, name, goal)) Reload();
     }
 
     private bool Confirm(string text) =>
@@ -253,9 +323,12 @@ internal sealed class TaskHistoryForm : Form
         int detailH = Math.Max(LogicalToDeviceUnits(100), rest - listH);
         detail.Bounds = new Rectangle(m, y, w, detailH);
         y += detailH + gap;
+        edit.AutoSize = true;
+        edit.Height = bh;
+        edit.Location = new Point(m, y);
         delete.AutoSize = true;
         delete.Height = bh;
-        delete.Location = new Point(m, y);
+        delete.Location = new Point(edit.Right + gap, y);
         y += bh + gap;
         note.MaximumSize = new Size(w, 0);
         note.Location = new Point(m, y);
@@ -268,6 +341,7 @@ internal sealed class TaskHistoryForm : Form
     public string EmptyTextForTest => all.Count == 0 || shown.Count == 0 ? empty.Text : "";
     public void SetSearchForTest(string s) => search.Text = s;
     public void DeleteSelectedForTest() => DeleteSelected();
+    public void EditSelectedForTest(string name, string goal) { EditAnswerForTest = (name, goal); try { EditSelected(); } finally { EditAnswerForTest = null; } }
     public void DeleteAllForTest() => DeleteEverything();
 
     /// --history-test：临时文件夹里走一遍（不问 AI、不碰你自己的记录）：只存做成的、窗口里看得到、搜、看步骤、删一条、全部删除
@@ -309,6 +383,15 @@ internal sealed class TaskHistoryForm : Form
             f.SetSearchForTest("价格");
             var d = f.DetailTextForTest;
             Check("下面那栏：步骤一步一行、改了什么、步数", d.Contains("1. 点「编辑」") && d.Contains("3. 点「保存」") && d.Contains("价格：45 → 39") && d.Contains("3 步"));
+            f.EditSelectedForTest("改价格", "把价格改成 49");
+            var edited = TaskHistory.Load().FirstOrDefault(e => e.Name == "改价格");
+            Check("编辑…：名称和要做的事存进记录（name 字段），列表里写名称", edited != null && edited.Goal == "把价格改成 49" && f.ListTextForTest.Contains("改价格")
+                  && File.ReadAllText(edited.File).Contains("\"name\":\"改价格\""));
+            Check("叫名字：「帮我再做一下改价格」认得出，「价格多少」不算", TaskHistory.Named("帮我再做一下改价格")?.Goal == "把价格改成 49" && TaskHistory.Named("价格多少") == null);
+            Check("叫名字（做法）：整句是名字、加「帮我」「跑一下」都算；名字长的先比；不相干的话不算",
+                  NameMatch.Pick("下载账单", new[] { "下载账单", "下载账单 PDF" }) == 0 && NameMatch.Pick("帮我跑一下下载账单PDF", new[] { "下载账单", "下载账单 PDF" }) == 1 &&
+                  NameMatch.Pick("用技能 东京机票 明天的", new[] { "东京机票" }) == 0 && NameMatch.Pick("东京天气怎么样", new[] { "东京机票" }) == null);
+            f.SetSearchForTest("价格");
             f.DeleteSelectedForTest();
             var left = TaskHistory.Load();
             Check("删一条：剩 1 条，另一条还在", left.Count == 1 && left[0].Goal == "改库存");

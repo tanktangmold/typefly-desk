@@ -34,6 +34,7 @@ enum LiveSteps {
     command: a zsh command; often faster and surer than clicking: open an app, folder, file, web address or settings page, look something up, \
     make, copy, move or unzip files, download. \(commandRules)
     open_page: text = a full URL. read_page: read all the text of this page. search_web: text = what to search.
+    long_task: ONLY as the very first line when nothing is done yet and the goal needs reading a long text first (follow an announcement or instructions, join a campaign described in the text, research several pages); say = what to read. Never for short requests.
     sensitive: ONLY the final button that spends money, typing a password or code, signing in, erasing a disk, a system permission or \
     administrator prompt. Everything else the goal needs (send, post, submit, delete, install, quit, allow) you do yourself with open, change \
     or key. Do not send, post, delete or quit anything the goal does not call for. Save your changes first, then send.
@@ -189,7 +190,8 @@ extension HostAI {
 
     /// 一行一行地收（输入法 API 3 起）；取消任务就停掉那个进程
     static func lines(system: String, user: String, image: Data, model: String, imageSize: CGSize = .zero, items: Int = 0) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { k in
+        let system = UserLanguage.withRule(system)
+        return AsyncThrowingStream { k in
             guard !blockedForTest else { k.finish(throwing: Failure.noHost); return }
             if DeskAI.own { ownLines(k, system: system, user: user, image: image, model: model, imageSize: imageSize, items: items); return }
             guard let app = hostApp() else { k.finish(throwing: Failure.noHost); return }

@@ -71,6 +71,11 @@ enum ControlGlyph {
 }
 
 final class GuideNotch: NSPanel {
+    // 不占屏幕的自测（--long-test）：窗口不摆出来（照样排版、能画成图）
+    override func orderFrontRegardless() { if !GuidePanel.invisibleForTest { super.orderFrontRegardless() } }
+    override func makeKeyAndOrderFront(_ sender: Any?) { if !GuidePanel.invisibleForTest { super.makeKeyAndOrderFront(sender) } }
+    override func orderFront(_ sender: Any?) { if !GuidePanel.invisibleForTest { super.orderFront(sender) } }
+
     var onClick: (() -> Void)?
     /// 小条上的「暂停 / 继续」「结束」
     var onToggle: (() -> Void)?

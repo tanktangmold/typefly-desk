@@ -20,6 +20,7 @@ Typefly Desk 是一个开源的桌面助手，支持 Mac 和 Windows。你说一
 | 找不到某个设置 | 「怎么关掉通知预览？」它圈出来给你看，也可以直接替你关 |
 | 软件、网站是外文，看不懂 | 用自己的话说要做什么，它看屏幕替你做 |
 | 填表、改数、点来点去 | 「把库存改成二十，然后保存。」做完给你一张改动清单：改前、改后 |
+| 一大段要求、好几个页面来回 | 「照这个公告参加活动。」它先把页面读到底，拆成一条条清单给你看，再一条条做完 |
 | 每周都做一样的事 | 自己做一遍，存成技能，以后让它照着做，还能设定时任务 |
 
 ## 怎么和你配合
@@ -27,11 +28,20 @@ Typefly Desk 是一个开源的桌面助手，支持 Mac 和 Windows。你说一
 - **不用碰键盘（Mac）。** 说「呼叫小飞，帮我……」，一口气说完就行，不用按回车。随时可以插话：「停」「不对，是另一个」。
 - **它会开口回答你（Mac）**，用 Mac 自带的声音，每种语言单独选；下载「高音质」的声音最自然。
 - **看得见它点了哪里。** 小飞的光标飞过去，点的地方有一圈水波纹。你自己的鼠标不会被抢走。
+- **长任务先读后做。** 给它文件、公告、网页要求时，先读完、拆成清单（去哪里、做什么、做成什么样），再一条一条做；页面之间来回切、前一步复制的编号后一步填进去、上传文件，都按清单走。中途关了可以接着做。
+- **你用什么语言问，它就用什么语言答。** 页面是日文、英文也一样：用中文问就一直用中文回答、朗读，外文按钮名照原文写给你找，但不会念成外语；你换成日语或英语说话，它才跟着换。
 - **不会做一步问一步。** 真的要你决定的时候才问。
 - **做完自己检查**，改了什么都列出来。
 - **付款和密码留给你自己来。**
 
 随时按 Esc 就停。
+
+## 下载
+
+在 [Releases](https://github.com/tanktangmold/typefly-desk/releases/latest) 里：
+
+- **Windows**：`Typefly-Desk-Windows-<版本>.zip`，解压后双击「安装 Typefly Desk.cmd」，装完自动打开「开始使用」。
+- **Mac**：`Typefly-Desk-Mac-<版本>.zip`，解压后把 Typefly Desk 拖进「应用程序」。还没有经过 Apple 公证：第一次打开如果被拦，到 系统设置 › 隐私与安全性 里点「仍要打开」。
 
 ## 让别的 AI 动手（MCP）
 
@@ -48,6 +58,7 @@ qwen mcp add typefly-desk "/Applications/Typefly Desk.app/Contents/MacOS/Typefly
 
 - **Claude Desktop**，以及通过 Cherry Studio、ChatWise 用的 **DeepSeek**（DeepSeek 官方没有能接 MCP 的桌面程序）：加上 `{"mcpServers": {"typefly-desk": {"command": "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide", "args": ["--mcp"]}}}`。
 - **网页版 ChatGPT** 连不到本机。
+- **Windows**：把上面的命令换成 `"%LOCALAPPDATA%\Programs\Typefly\Guide\TypeflyGuide.exe" --mcp`，设置里「接入其他 AI」那一页有每家现成的命令，点「拷贝」就行。
 - **其他 AI**：给它上面带 `--mcp` 的命令，或者网址 `http://127.0.0.1:47821/mcp` 加设置里显示的请求头 `Authorization: Bearer 令牌`。
 
 `--mcp` 只是把请求转给正在运行的 Typefly Desk，系统权限还是算在 Typefly Desk 头上。只在 127.0.0.1 上开放，网页发来的请求一律拒绝；付款、删除、发送按钮和密码框照样不替它按、不填。
@@ -57,17 +68,19 @@ qwen mcp add typefly-desk "/Applications/Typefly Desk.app/Contents/MacOS/Typefly
 - AI 由你选：ChatGPT 订阅（官方登录）、Claude 的 API Key，或者别家 OpenAI 兼容的接口。要能看图的模型才能替你操作。
 - 做事的时候，任务窗口的截图和你说的话从你的电脑直接发给你选的 AI 服务，中间没有我们的服务器。
 - Key 存在 Mac 的钥匙串里；Windows 上按你的账户加密。
-- Mac 上说的话只在本机认字。「呼叫小飞」默认关着，你打开了才听；没叫到它的话不上传、不保存。
+- 说的话只在本机认字（Mac 用系统的本机识别，Windows 用和 Typefly AI 电脑输入法同一个本机 whisper 模型）。「呼叫小飞」默认关着，你打开了才听；没叫到它的话不上传、不保存。
 
 ## 现在做到哪了
 
 | | Mac | Windows |
 |---|---|---|
-| 版本 | 0.17.0 | 0.8.0 |
-| 让 Claude / ChatGPT / Gemini 操作电脑（MCP） | ✓ | 还没有 |
+| 版本 | 0.18.0 | 0.10.0 |
+| 让 Claude / ChatGPT / Gemini 操作电脑（MCP） | ✓ | ✓ |
+| 长任务：先读完、拆清单、一条条做、能接着做 | ✓ | ✓ |
+| 说话提问（本机识别） | ✓ | ✓ |
 | 替你做、指给你看、技能、历史记录 | ✓ | ✓ |
-| 直接对话、「呼叫小飞」、开口回答、在屏幕上画 | ✓ | 还没有 |
-| 界面语言 | 12 种（简体中文、繁体中文、英、日、韩、越、泰、西、法、德、俄、葡），跟着系统语言 | 中文 |
+| 「呼叫小飞」、开口回答、在屏幕上画 | ✓ | 还没有 |
+| 界面语言 | 12 种（简体中文、繁体中文、英、日、韩、越、泰、西、法、德、俄、葡），跟着系统语言 | 同样 12 种，可在设置里换 |
 
 Mac 要 macOS 26.4 以上、Apple 芯片；Windows 要 Windows 11 x64。还是早期版本，会有看错屏幕的时候，重要的事请看着它做。
 
@@ -89,9 +102,10 @@ cd windows
 ./build.sh               # 得到 build/Typefly-Desk-Windows-<版本>.zip
 ```
 
-## 手机上也能用
+## 同一家的输入法
 
-[Typefly AI 键盘](https://apps.apple.com/app/apple-store/id6838579900?pt=129798777&ct=github-desk&mt=8)（iPhone）：用母语打字，发出去就是对方的语言。
+- [Typefly AI 电脑输入法](https://github.com/tanktangmold/typefly-keyboard)（Mac / Windows，免费）：用母语打字，按一个键就译成外文上屏。和小飞是两个东西：输入法管打字，小飞管替你点按办事。
+- [Typefly AI 键盘](https://apps.apple.com/app/apple-store/id6838579900?pt=129798777&ct=github-desk&mt=8)（iPhone）：用母语打字，发出去就是对方的语言。
 
 ## 许可
 

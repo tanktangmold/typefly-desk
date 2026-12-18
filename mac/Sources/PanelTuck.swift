@@ -74,6 +74,11 @@ enum PanelPrefs {
 /// 粗体一行「向导：…」，下面一行灰字（面板上那段话的第一行），右下「看看」「结束」（在做任务时才有「结束」）。
 /// 点卡片上的字也是「看看」。不抢前台，不进截图（截图本来就不拍向导自己的窗口）
 final class GuideToast: NSPanel {
+    // 不占屏幕的自测（--long-test）：窗口不摆出来（照样排版、能画成图）
+    override func orderFrontRegardless() { if !GuidePanel.invisibleForTest { super.orderFrontRegardless() } }
+    override func makeKeyAndOrderFront(_ sender: Any?) { if !GuidePanel.invisibleForTest { super.makeKeyAndOrderFront(sender) } }
+    override func orderFront(_ sender: Any?) { if !GuidePanel.invisibleForTest { super.orderFront(sender) } }
+
     var onLook: (() -> Void)?
     var onEnd: (() -> Void)?
     private let head = NSTextField(labelWithString: "")

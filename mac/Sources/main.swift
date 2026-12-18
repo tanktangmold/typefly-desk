@@ -4,6 +4,11 @@ import AVFoundation
 // 打开权限时用：系统设置里刚打开「屏幕录制」，正在跑的向导自己还看不出来（要重开才算）。
 // 向导另开一个自己（带 --check-screen）问一下系统：开了就退出 0，没开退出 1。什么窗口都不开
 // 给别的 AI 用：stdio 转给正在跑的 Typefly Desk（Claude Desktop、Claude Code、Gemini CLI 配这个命令）
+// 开发用：--lang-test —— 回答、朗读跟着你说话的语言（UserLanguage）
+if CommandLine.arguments.contains("--lang-test") {
+    exit(MainActor.assumeIsolated { UserLanguageTest.run() } ? 0 : 1)
+}
+
 if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--mcp" { MCPBridge.run() }
 if CommandLine.arguments.contains("--mcp-selftest") {
     Task { @MainActor in exit(await MCPSelfTest.run() ? 0 : 1) }
@@ -702,6 +707,33 @@ if let i = CommandLine.arguments.firstIndex(of: "--control-test"), i + 1 < Comma
     let pid = pid_t(CommandLine.arguments[i + 1]) ?? 0
     NSApplication.shared.setActivationPolicy(.accessory)
     Task { @MainActor in exit(await ScreenGuide.controlRealTest(frontPid: pid) ? 0 : 1) }
+    NSApplication.shared.run()
+}
+
+// 开发用：TypeflyGuide --long-split-test 原文.txt "要做的事" —— 真的问一次 AI 把原文拆成清单（经过装好的输入法），打印清单。不截屏、不开窗口
+if let i = CommandLine.arguments.firstIndex(of: "--long-split-test"), i + 2 < CommandLine.arguments.count {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let text = (try? String(contentsOfFile: CommandLine.arguments[i + 1], encoding: .utf8)) ?? ""
+    let goal = CommandLine.arguments[i + 2]
+    Task { @MainActor in
+        let t0 = Date()
+        do {
+            let (items, summary) = try await LongSplitter.split(goal: goal, source: LongTask.cap(text), origin: "test", labels: [LongLabel()])
+            let l = LongTaskState(); l.goal = goal; l.items = items; l.summary = summary; l.sourceChars = text.count; l.origin = "test"
+            print(LongTask.checklistText(l))
+            print(String(format: "%.1f s", Date().timeIntervalSince(t0)))
+            exit(items.isEmpty ? 1 : 0)
+        } catch { print("FAIL", error); exit(1) }
+    }
+    NSApplication.shared.run()
+}
+
+// 开发用：TypeflyGuide --long-test [清单截图.png] —— 长任务（0.18.0）自测：分法、清单、页面编号、整个流程（模拟的网页、假的 AI）。
+// 不问 AI、不截屏、不真的点，向导的窗口不摆到屏幕上（不占你的屏幕）。全过打印 ALL PASSED
+if let i = CommandLine.arguments.firstIndex(of: "--long-test") {
+    let shot = i + 1 < CommandLine.arguments.count ? CommandLine.arguments[i + 1] : nil
+    NSApplication.shared.setActivationPolicy(.accessory)
+    Task { @MainActor in exit(await LongTaskTest.run(shot: shot) ? 0 : 1) }
     NSApplication.shared.run()
 }
 

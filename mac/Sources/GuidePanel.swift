@@ -7,6 +7,14 @@ import AppKit
 // 和 Windows 版 GuidePanel.cs、GuidePanelTuck.cs（0.6.4–0.6.6）一样
 
 final class GuidePanel: NSPanel, NSTextFieldDelegate {
+    /// 自测用：向导的窗口都不摆到屏幕上（不占你的屏幕）
+    static var invisibleForTest = false
+
+    // 不占屏幕的自测（--long-test）：窗口不摆出来（照样排版、能画成图）
+    override func orderFrontRegardless() { if !GuidePanel.invisibleForTest { super.orderFrontRegardless() } }
+    override func makeKeyAndOrderFront(_ sender: Any?) { if !GuidePanel.invisibleForTest { super.makeKeyAndOrderFront(sender) } }
+    override func orderFront(_ sender: Any?) { if !GuidePanel.invisibleForTest { super.orderFront(sender) } }
+
     enum Kind { case info, error, done }
 
     var onSubmit: ((String) -> Void)?

@@ -12,7 +12,7 @@ namespace TypeflyGuide;
 /// 你问问题时在前面的那个窗口是「任务窗口」：你切到别的窗口接着干活，向导在后台接着做它（只截它、只读它）；
 /// 向导做了一步以后跳出来的窗口（对话框、设置）它跟过去，你自己切过去的不跟。
 /// 和 Mac 版（MacIME/Guide/Sources/GuideFlow.swift）同一个流程：截图 → 读出屏幕上的东西 → 问 AI 一步 → 圈出来 / 自动做 → 再看。
-internal sealed class Guide
+internal sealed partial class Guide
 {
     public static readonly Guide Shared = new();
 
@@ -20,6 +20,7 @@ internal sealed class Guide
     private const int MaxStepsAuto = 25;  // 「一起做」「帮我做」：每做这么多步交接一次（AI 看一眼：在往前走就自己接着做，不问你；真卡住了才停）
     private const int HardStop = 300;     // 保险：一口气最多这么多步（点了「继续做」再数）；到了也是停下来、可以接着做，不是一声不响地停
     public static int? BudgetForTest;     // 测试：把交接的间隔调小，好看到交接那一下
+    public static int? HardStopForTest;   // 测试：一口气最多几步（看「卡住只停这一条」）
     private int runSteps;                 // 这一口气走了几步（点「继续做」从 0 数）
     private readonly Queue<JsonObject> queued = new();   // AI 一次给的、同一屏接着要填的框：照着做，不再问 AI
     private List<Item> queuedItems = new();             // 那一次看到的控件（按它对上现在的控件）
@@ -36,7 +37,7 @@ internal sealed class Guide
         bool was = leanMissedLast;
         leanMissedLast = false;
         if (was || LeanOffForTest || !AutoWanted || fixing != null || done == 0 || noChangeRun > 0 || sameSteps > 0 || goneRetries > 0) return false;
-        if (items.Count < 60 || GuideBrain.ReadingTask(goal)) return false;
+        if (items.Count < 60 || GuideBrain.ReadingTask(LongTask.Without(goal))) return false;
         return items.Count(i => i.IsControl && i.Name.Length > 0) >= 12;
     }
 
@@ -117,7 +118,7 @@ internal sealed class Guide
     private const int MaxOtherWays = 5;
     private IntPtr ownWindow;             // 向导自己开的浏览器窗口
     private bool movingWindow;
-    // 在听时每 0.1 秒读一次麦克风音量：画音量条，3 秒没声音就说出是哪个麦克风；日志只记最大音量、有声音的秒数
+    // 在听时每 0.1 秒读一次麦克风音量：画声波，3 秒没声音就说出是哪个麦克风；日志只记最大音量、有声音的秒数
     private readonly System.Windows.Forms.Timer levelTimer = new() { Interval = 100 };
     private long listenAt;
     private float maxLevel;
@@ -149,9 +150,11 @@ internal sealed class Guide
     public int AutoSeconds = 10;
     /// 提问框一打开就开始听（自测、端到端测试里关掉：不开麦克风）
     public bool AutoVoice = true;
-    /// 测试用：在不在听、听到几个字（字本身只给测试自己对关键词）、最大音量、有声音的时间、重开了几次、麦克风名字
-    public (bool Listening, string Heard, float MaxLevel, int SoundTicks, int Restarts, string Device) VoiceForTest =>
-        (voice.Listening, voice.Heard, maxLevel, soundTicks, voice.Restarts, micName ?? "");
+    /// 测试用：在不在听、最大音量、有声音的时间、麦克风名字
+    public (bool Listening, float MaxLevel, int SoundTicks, string Device) VoiceForTest =>
+        (voice.Listening, maxLevel, soundTicks, micName ?? "");
+    private bool voiceStarting;   // 在开麦克风（别叠着再开一次）
+    private bool releasedEarly;   // 语音还没开好你就松开了（一按下就在录，松开就认字）
     private bool startingVoice;
     public Action<GuideStep, Shot, List<Item>>? StepShown;
     public Action? Ended;
@@ -207,7 +210,7 @@ internal sealed class Guide
 
     private Guide()
     {
-        panel.Submitted += Ask;
+        panel.Submitted += typed => { UserLanguage.Note(typed); Ask(typed); };   // 你自己打的：记下你用的语言
         panel.FilesAdded += AddFiles;
         panel.FileRemoved += RemoveFile;
         panel.NextPressed += UserPressedNext;
@@ -226,17 +229,11 @@ internal sealed class Guide
             if (confirmingPlan) { confirmingPlan = false; StartPlan(); return; }
             if (!awaitingPlan) return;
             var typed = panel.FieldText.Trim();
-            if (typed.Length > 0) Ask(typed);
+            if (typed.Length > 0) { UserLanguage.Note(typed); Ask(typed); }
             else StartPlan();   // 不回答：剩下的按向导自己的判断来
         };
         panel.ContinuePressed += ContinueTask;
-        panel.OtherWayPressed += () =>
-        {
-            if (!Active) return;
-            Log.Write("换个办法");
-            ContinueTask();
-            history.Add("The user asked the guide to try a different way: do not repeat the last actions; if a picker or a click did not work, type the value into the field instead, or use another control.");
-        };
+        panel.OtherWayPressed += OtherWay;
         panel.ChoicePicked += answer =>
         {
             if (AnswerReminder(answer)) return;
@@ -264,12 +261,15 @@ internal sealed class Guide
         {
             if (!voice.Listening || holding) return;
             _ = voice.CancelAsync();
+            levelTimer.Stop();
             panel.StoppedForTyping();
             Log.Write("语音：你开始打字，不听了");
         };
         holdTimer.Tick += (_, _) => HoldTick();
-        voice.TextChanged += heard => Program.Ui.BeginInvoke(() => { if (voice.Listening) { panel.StopCountdown(); panel.SetHeard(heard); } });
-        voice.Stopped += () => Program.Ui.BeginInvoke(VoiceStoppedByItself);
+        voice.Stopped += spoke => Program.Ui.BeginInvoke(() => VoiceStoppedByItself(spoke));
+        Voice.CleanUpOldSettings();
+        peekTimer.Tick += (_, _) => { try { PeekTick(); } catch (Exception e) { Log.Write($"小图出错：{e.GetType().Name}"); } };
+        panel.PeekClicked += PeekClicked;
         levelTimer.Tick += (_, _) => LevelTick();
         hooks.Clicked = UserClicked;
         hooks.Wheeled = UserScrolled;
@@ -280,13 +280,157 @@ internal sealed class Guide
         setupTimer.Tick += (_, _) => SetupTick();
     }
 
-    /// 双击 Ctrl（或者 Ctrl+Alt+G）按下去了：松得快是短按（Summon），按住不放是说话（松开就问）
+    /// 开机在后台等着时先把提问框建好（窗口、字体、排版），第一次双击 Ctrl 就不用等；顺便删掉旧的语音设置。
+    /// Program.cs 在 --background 启动后调用：Ui.BeginInvoke(() => Guide.Shared.Prewarm())
+    public void Prewarm()
+    {
+        var sw = Stopwatch.StartNew();
+        panel.Prewarm();
+        long p = sw.ElapsedMilliseconds;
+        Uia.Warm();
+        // 跟着鼠标的小飞：先把它的窗口建好（藏着，不画）
+        buddy.Hidden = true;
+        buddy.Start();
+        buddy.Stop();
+        buddy.Hidden = false;
+        PrewarmTimes = $"panel {p} ms · uia+buddy {sw.ElapsedMilliseconds - p} ms";
+        Log.Write($"提问框先建好：{PrewarmTimes}");
+        // 打开时要跑的代码先在后台编译好（第一次打开不用等 JIT）
+        Task.Run(() =>
+        {
+            var jit = Stopwatch.StartNew();
+            int n = 0;
+            foreach (var type in new[] { typeof(GuidePanel), typeof(Guide), typeof(CursorBuddy), typeof(VoiceOrb), typeof(WindowPeek), typeof(Hooks), typeof(Voice), typeof(Mic) })
+                foreach (var m in type.GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static |
+                                                  System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
+                {
+                    if (m.IsAbstract || m.ContainsGenericParameters || m.DeclaringType?.ContainsGenericParameters == true) continue;
+                    try { System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(m.MethodHandle); n++; } catch { }
+                }
+            PrewarmTimes += $" · jit {n} methods {jit.ElapsedMilliseconds} ms (background)";
+        });
+    }
+
+    public static string PrewarmTimes = "";
+
+    // MARK: 提问框里的小图：正在做的窗口不在最前面时（后台查机票这类），摆一张它的小图，点一下拿到最前面（和 Mac 一样，用户 12-18）
+
+    private readonly System.Windows.Forms.Timer peekTimer = new() { Interval = 1000 };
+    private bool peekShooting;
+    /// 测试用：假的截图、假的最前面窗口、点了小图以后
+    public static Func<IntPtr, Bitmap?>? PeekCaptureForTest;
+    public static Func<IntPtr>? PeekFrontForTest;
+    public static Action<IntPtr>? PeekRaisedForTest;
+    private readonly Dictionary<IntPtr, string> appNames = new();
+
+    /// 小飞正在哪个窗口里做事：后台任务是它自己开的浏览器窗口，别的是任务窗口
+    private IntPtr PeekWindow
+    {
+        get
+        {
+            if (!Active || goal.Length == 0 || finished || awaitingPlan || confirmingPlan || watching != null) return IntPtr.Zero;
+            var w = plan is { Background: true } && ownWindow != IntPtr.Zero ? ownWindow : taskWindow;
+            if (w == IntPtr.Zero) return IntPtr.Zero;
+            if (PeekCaptureForTest != null) return w;
+            return Native.IsWindow(w) && !IsOurs(w) ? w : IntPtr.Zero;
+        }
+    }
+
+    /// 测试用：假装正在 w 这个窗口里做 g 这件事，看小图摆不摆
+    public void PeekStateForTest(IntPtr w, string g, string app = "Google Chrome")
+    {
+        appNames[w] = app;
+        taskWindow = w;
+        goal = g;
+        finished = false;
+        PeekTick();
+    }
+
+    internal void PeekTick()
+    {
+        var w = PeekWindow;
+        if (w == IntPtr.Zero) { panel.ShowPeek(null, ""); return; }
+        var front = PeekFrontForTest?.Invoke() ?? Native.GetForegroundWindow();
+        // 它就在最前面（你看得见）、最小化了（画不出来）：不用小图
+        if (front == w || (PeekCaptureForTest == null && Native.IsIconic(w))) { panel.ShowPeek(null, ""); return; }
+        var app = AppNameOf(w);
+        if (PeekCaptureForTest is { } fake) { panel.ShowPeek(fake(w), app); return; }
+        if (peekShooting) return;
+        peekShooting = true;
+        Task.Run(() => PeekThumb(w)).ContinueWith(t =>
+        {
+            var img = t.IsCompletedSuccessfully ? t.Result : null;
+            try
+            {
+                Program.Ui.BeginInvoke(() =>
+                {
+                    peekShooting = false;
+                    if (img == null) return;
+                    // 拍的时候窗口换了、任务完了：不摆
+                    if (PeekWindow != w) { img.Dispose(); return; }
+                    panel.ShowPeek(img, app);
+                });
+            }
+            catch { peekShooting = false; img?.Dispose(); }
+        });
+    }
+
+    /// 那个窗口缩成 264 宽的小图（PrintWindow：被挡着也拍得到，不碰前台）
+    private static Bitmap? PeekThumb(IntPtr w)
+    {
+        try
+        {
+            var r = Native.VisibleBounds(w);
+            if (r.Width < 16 || r.Height < 16) return null;
+            using var full = ScreenShot.Grab(r, w);
+            double k = Math.Min(264.0 / r.Width, 196.0 / r.Height);
+            var bmp = new Bitmap(Math.Max(1, (int)(r.Width * k)), Math.Max(1, (int)(r.Height * k)));
+            using var g = Graphics.FromImage(bmp);
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.DrawImage(full, new Rectangle(0, 0, bmp.Width, bmp.Height));
+            return bmp;
+        }
+        catch { return null; }
+    }
+
+    private string AppNameOf(IntPtr w)
+    {
+        if (appNames.TryGetValue(w, out var n)) return n;
+        n = "";
+        try
+        {
+            using var p = Process.GetProcessById((int)Native.ProcessOf(w));
+            try { n = p.MainModule?.FileVersionInfo.FileDescription ?? ""; } catch { }
+            if (n.Length == 0) n = p.ProcessName;
+        }
+        catch { }
+        if (n.Length == 0) n = Native.WindowText(w);
+        appNames[w] = n;
+        return n;
+    }
+
+    /// 点了小图：把正在做的窗口拿到最前面（你点了鼠标，Windows 让我们换前台）
+    private void PeekClicked()
+    {
+        var w = PeekWindow;
+        if (w == IntPtr.Zero) return;
+        Log.Write("小图：点了，把正在做的窗口拿到前面");
+        panel.ShowPeek(null, "");
+        if (PeekRaisedForTest is { } f) { f(w); return; }
+        if (Native.IsIconic(w)) Native.ShowWindow(w, 9);   // SW_RESTORE
+        Native.SetForegroundWindow(w);
+    }
+
+    /// 双击 Ctrl（或者 Ctrl+Alt+G）按下去了：松得快是短按（Summon），按住不放是说话（松开就问）。
+    /// 一按下就在后台开麦克风（不丢开头的字）、载入语音模型：按住了就接着用；短按打开提问框以后它一打开就在听，也接着用
     public void HotkeyPressed(int key = 'G')
     {
         holdKey = key;
         if (voice.Listening && !holding) { StopListeningAndAsk(); return; }   // 点了麦克风在听：按一下就是说完了
         hotkeyAt = Environment.TickCount64;
         holding = false;
+        releasedEarly = false;
+        if (AutoVoice) Voice.Prime();
         holdTimer.Start();
     }
 
@@ -295,7 +439,13 @@ internal sealed class Guide
         bool down = (Native.GetAsyncKeyState(holdKey) & 0x8000) != 0;
         if (!holding)
         {
-            if (!down) { holdTimer.Stop(); Summon(); return; }
+            if (!down)
+            {
+                holdTimer.Stop();
+                Summon();
+                if (!Active) Voice.DropEarly();   // 短按是关掉：录的不要了
+                return;
+            }
             if (Environment.TickCount64 - hotkeyAt < 400) return;
             holding = true;
             StartListening(true);
@@ -304,113 +454,76 @@ internal sealed class Guide
         if (down) return;
         holdTimer.Stop();
         holding = false;
-        if (Voice.Typing.Opened) FinishVoiceTyping();
-        else StopListeningAndAsk();
+        if (voice.Listening) StopListeningAndAsk();
+        else releasedEarly = true;   // 还在开麦克风：开好了马上认字
     }
 
     /// 提问框里的麦克风：点一下开始听，再点一下就问
     private void MicPressed()
     {
         if (voice.Listening) StopListeningAndAsk();
-        else if (Voice.Typing.Opened)
-        {
-            Voice.Typing.Close();
-            panel.VoiceTypingOff();
-            panel.FocusField();
-        }
         else StartListening(false);
     }
 
-    private async void StartListening(bool byKey)
+    /// 你打字了、Esc：不听了（录的丢掉）
+    private void CancelListening()
+    {
+        if (voice.Listening) _ = voice.CancelAsync();
+        levelTimer.Stop();
+        panel.StopListening();
+    }
+
+    /// 开始听。byKey：双击 Ctrl 第二下按住说的；auto：提问框一打开、等你回答时自己开始听的（模型没下好就不打扰你）
+    private async void StartListening(bool byKey, bool auto = false)
     {
         // 还没打开、或者正在帮你做事：先回到提问的样子（要帮的是你现在看着的这个窗口）
         // 向导在等你回答问题：就是回答它，不重新开始
+        if (startingVoice || voiceStarting) return;
         startingVoice = true;
-        if (!Active || (goal.Length > 0 && !Answering)) Start();
-        else panel.FocusField();
-        startingVoice = false;
-        if (Voice.UseVoiceTyping) { await OpenVoiceTyping(byKey); return; }
-        micName = MicMeter.DeviceName();
+        try
+        {
+            if (!Active || (goal.Length > 0 && !Answering)) Start();
+            else if (!auto) panel.FocusField();
+        }
+        finally { startingVoice = false; }
+        if (auto && !Voice.Ready) { Voice.DropEarly(); return; }
         panel.ShowListening(byKey, micName ?? "");
-        var problem = await voice.StartAsync();
-        if (problem is not { } p)
+        Voice.Problem? problem;
+        voiceStarting = true;
+        try { problem = await voice.StartAsync(byKey && holding); }
+        finally { voiceStarting = false; }
+        if (problem == null)
         {
             listenAt = Environment.TickCount64;
             maxLevel = 0;
             soundTicks = 0;
             noSoundShown = false;
             levelTimer.Start();
-            // 语音识别开好之前你已经松开了：接着听，说完点麦克风或者按回车
-            if (byKey && !holding && voice.Listening) panel.ShowListening(false);
+            if (micName == null) _ = Task.Run(MicMeter.DeviceName).ContinueWith(t => { micName = t.Result; }, TaskScheduler.Default);
+            if (!Active) { _ = voice.CancelAsync(); return; }
+            // 语音开好之前你已经松开了：一按下就在录，马上认字、就问
+            if (byKey && !holding && releasedEarly) { releasedEarly = false; StopListeningAndAsk(); }
             return;
         }
         panel.StopListening();
-        if (!Active) return;
-        if (Voice.UseVoiceTyping) { await OpenVoiceTyping(byKey && holding); return; }
         holdTimer.Stop();
         holding = false;
-        if (Answering) return;   // 问题还摆在那里：打字回答就行
-        panel.ShowProblem(p.Text, p.Url);
+        if (!Active || Answering) return;   // 问题还摆在那里：打字回答就行
+        if (problem.OfferDownload) panel.ShowVoiceDownload(problem.Text);
+        else panel.ShowProblem(problem.Text, problem.Url);
     }
 
-    /// 向导自己的语音识别用不了（联机语音识别没开）：在提问框里打开 Windows 语音输入，不用你按 Win+H
-    private async Task OpenVoiceTyping(bool byKey)
-    {
-        if (!Active || Voice.Typing.Opened) return;
-        // Ctrl、Alt 还按着时按 Win+H 会变成别的组合键：等你松开 Ctrl+Alt+G 再打开（最多等 15 秒）
-        long t0 = Environment.TickCount64;
-        static bool Down(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
-        while ((Down(0x11) || Down(0x12) || Down('G') || Down(0x5B) || Down(0x5C)) && Environment.TickCount64 - t0 < 15000)
-            await Task.Delay(50);
-        panel.FocusField();
-        await Task.Delay(150);   // 等输入框真的拿到键盘
-        if (!Active || (goal.Length > 0 && !Answering) || Voice.Typing.Opened) return;
-        Voice.Typing.Open();
-        panel.ShowVoiceTyping(false);
-    }
-
-    /// 按住 Ctrl+Alt+G 用 Windows 语音输入说完、松开了：等它把最后几个字打完，再问
-    private async void FinishVoiceTyping()
-    {
-        if (!Answering) panel.ShowBusy(L.T("听好了…"));
-        string last = panel.FieldText;
-        long started = Environment.TickCount64, still = Environment.TickCount64;
-        while (Environment.TickCount64 - started < 5000 && Environment.TickCount64 - still < 1200)
-        {
-            await Task.Delay(200);
-            if (!Active) return;
-            if (panel.FieldText != last) { last = panel.FieldText; still = Environment.TickCount64; }
-        }
-        Voice.Typing.Close();
-        panel.VoiceTypingOff();
-        var text = panel.FieldText.Trim();
-        Log.Write($"语音提问（Windows 语音输入）：{text.Length} 个字");
-        if (text.Length == 0 && Answering) return;
-        if (text.Length == 0)
-        {
-            panel.ShowMessage(L.T("没听清，再说一次？（双击 Ctrl、第二下按住不放说，或者点麦克风）"), GuidePanel.Kind.Error, false);
-            return;
-        }
-        Ask(text);
-    }
-
+    /// 说完了（松开、回车、再点麦克风、停了一会儿）：认字，就问
     private async void StopListeningAndAsk()
     {
         if (!voice.Listening) return;
-        panel.StopListening();
+        levelTimer.Stop();
+        panel.StopListening(transcribing: true);
         if (!Answering) panel.ShowBusy(L.T("听好了，转成文字…"));
-        int hyp = voice.Hypotheses;
         var text = await voice.StopAsync();
         LogListen(text.Length);
+        panel.Transcribed();
         if (!Active) return;
-        if (text.Length == 0 && hyp == 0 && maxLevel >= 0.02f)
-        {
-            // 说了话却一个字也没识别出来：换 Windows 语音输入（以后都用它），再说一次
-            Log.Write("语音：有声音却识别不出字，改用 Windows 语音输入（以后都用它）");
-            Voice.PreferVoiceTyping();
-            await OpenVoiceTyping(false);
-            return;
-        }
         if (text.Length == 0 && Answering) return;   // 没听清：问题还在，再说一次或者打字
         if (text.Length == 0)
         {
@@ -418,33 +531,24 @@ internal sealed class Guide
             return;
         }
         panel.SetHeard(text);
-        Ask(text);
+        spokenAsk = true;
+        UserLanguage.Note(text);   // 你自己说的：记下你用的语言
+        try { Ask(text); }
+        finally { spokenAsk = false; }
     }
+
+    private bool spokenAsk;          // 这一句是说的（不是打的）：先回一句「好的」（按设置里选的语气）
+    private bool fromHistoryName;    // 正在照「做过的事」里那条再做一遍（别又认成名字）
 
     /// 在听：读音量，画出来；3 秒一点声音都没有就告诉你是哪个麦克风
     private void LevelTick()
     {
         if (!voice.Listening || !Active) { levelTimer.Stop(); panel.SetLevel(0); return; }
-        float peak = MicMeter.Peak();
-        if (peak >= 0)
-        {
-            maxLevel = Math.Max(maxLevel, peak);
-            if (peak > 0.03f) soundTicks++;
-            // 说话的音量多半在 0.05–0.5：放大一点画，看得清
-            panel.SetLevel((float)Math.Sqrt(Math.Min(1f, peak * 2)));
-        }
-        // 有声音（你在说话）6 秒了，识别却连一个中间结果都没有：这台电脑上这套识别听不出字，马上换 Windows 语音输入（Win+H），以后也直接用它
-        if (Environment.TickCount64 - listenAt > 6000 && maxLevel >= 0.02f && voice.Hypotheses == 0 && voice.Heard.Length == 0 && !switchingVoice)
-        {
-            switchingVoice = true;
-            levelTimer.Stop();
-            LogListen(0);
-            Log.Write("语音：有声音却识别不出字，改用 Windows 语音输入（以后都用它）");
-            Voice.PreferVoiceTyping();
-            SwitchToVoiceTyping();
-            return;
-        }
-        if (!noSoundShown && Environment.TickCount64 - listenAt > 3000 && maxLevel < 0.01f && voice.Heard.Length == 0)
+        float peak = voice.Level;
+        maxLevel = Math.Max(maxLevel, peak);
+        if (peak > 0.045f) soundTicks++;
+        panel.SetLevel((float)Math.Sqrt(Math.Min(1f, peak * 2.5f)));
+        if (!noSoundShown && Environment.TickCount64 - listenAt > 3000 && maxLevel < 0.01f)
         {
             noSoundShown = true;
             Log.Write($"语音：3 秒没声音（最大音量 {maxLevel:0.000}）");
@@ -452,26 +556,13 @@ internal sealed class Guide
         }
     }
 
-    private bool switchingVoice;
-
-    private async void SwitchToVoiceTyping()
-    {
-        try
-        {
-            await voice.CancelAsync();
-            panel.StopListening();
-            if (Active) await OpenVoiceTyping(false);
-        }
-        finally { switchingVoice = false; }
-    }
-
-    /// 日志里只记数字：几个字、最大音量、有声音几秒、中途接着听了几次
+    /// 日志里只记数字：几个字、最大音量、有声音几秒、认字多久
     private void LogListen(int chars)
     {
         levelTimer.Stop();
         panel.SetLevel(0);
-        Log.Write($"语音提问：听到 {chars} 个字（听了 {(Environment.TickCount64 - listenAt) / 1000.0:0.0} 秒，最大音量 {maxLevel:0.000}，有声音 {soundTicks / 10.0:0.0} 秒，" +
-                  $"中间结果 {voice.Hypotheses} 次，接着听 {voice.Restarts} 次）");
+        Log.Write($"语音提问：听到 {chars} 个字（听了 {(Environment.TickCount64 - listenAt) / 1000.0:0.0} 秒，最大音量 {maxLevel:0.000}，有声音 {voice.SpokeSeconds:0.0} 秒，" +
+                  $"开麦克风 {voice.OpenMs} ms，认字 {voice.AsrMs} ms）");
     }
 
     /// 什么也没转出来：麦克风没声音，还是有声音却没认出字
@@ -480,24 +571,21 @@ internal sealed class Guide
         if (maxLevel < 0.01f)
             return (micName != null ? L.F("没听到声音：现在用的是「{0}」。", micName) : L.T("没听到声音。")) +
                    L.T("看看麦克风是不是被静音了、输入音量是不是 0（设置 › 系统 › 声音）。再说一次，或者先打字。");
-        if (soundTicks >= 10)
-            return L.T("听到了声音，但 Windows 的语音识别没转出字。再说一次试试（说完松开或按回车）；还是不行就先打字。");
         return L.T("没听清，再说一次？（双击 Ctrl、第二下按住不放说，或者点麦克风）");
     }
 
-    /// 语音识别自己停了、接不上：不再显示「在听」，听到的照样问
-    private void VoiceStoppedByItself()
+    /// 说完停了一会儿（spoke）：认字、就问；很久没人说话：不听了，不打扰
+    private void VoiceStoppedByItself(bool spoke)
     {
-        holdTimer.Stop();
-        holding = false;
-        var text = voice.Heard;
-        LogListen(text.Length);
-        panel.StopListening();
-        if (!Active) return;
-        if (text.Length > 0) { panel.SetHeard(text); Ask(text); return; }
-        if (Answering) return;
-        panel.ShowMessage(NothingHeard(), GuidePanel.Kind.Error, false);
+        if (!voice.Listening) return;
+        if (spoke) { StopListeningAndAsk(); return; }
+        Log.Write("语音：一分钟没人说话，不听了");
+        CancelListening();
+        if (!Answering && goal.Length == 0) panel.StoppedForTyping();
     }
+
+    /// 测试用：喂一段录好的声音，走一遍「说完了 → 认字 → 问」（不开麦克风）
+    internal async Task<string> TranscribeForTest(float[] pcm) => await Task.Run(() => Asr.Transcribe(pcm));
 
     /// Ctrl+Alt+G：没开就打开；还没问问题就关掉；在帮你做事时，提问框收成屏幕顶上的小刘海、再按一次放下来（不打断正在做的）
     public void Summon()
@@ -516,6 +604,8 @@ internal sealed class Guide
         else Start();
     }
 
+    public static string StartTimesForTest = "";
+
     /// quiet：定时、提醒、「我的做法」叫起来的：不开麦克风、不先问上次停下的任务、不先检查设置
     public void Start(bool quiet)
     {
@@ -527,29 +617,41 @@ internal sealed class Guide
         if (OnlyWindow != IntPtr.Zero) taskWindow = OnlyWindow;
         else if (fg == IntPtr.Zero || IsOurs(fg) || Native.IsShellWindow(fg)) taskWindow = Native.TopAppWindow((uint)Environment.ProcessId);
         else taskWindow = fg;
-        screen = taskWindow != IntPtr.Zero ? Screen.FromHandle(taskWindow) : Screen.FromPoint(Cursor.Position);
+        var t = Stopwatch.StartNew();
+        var times = new System.Text.StringBuilder();
+        void Mark(string what) { times.Append($"{what} {t.Elapsed.TotalMilliseconds:0.0} · "); }
+        screen = taskWindow != IntPtr.Zero && !FakeWindowsForTest ? Screen.FromHandle(taskWindow) : Screen.FromPoint(Cursor.Position);
+        Mark("window");
         panel.ShowAsking(OnlyWindow != IntPtr.Zero ? screen : Screen.FromPoint(Cursor.Position), Mode);
+        Mark("panel");
         Uia.Warm();
+        Mark("uia");
         _ = Task.Run(() => TextFinder.Engine);
         buddy.Target = null;
         buddy.State = CursorBuddy.Mood.Idle;
         buddy.Start();
+        Mark("buddy");
         hooks.Install();
+        Mark("hooks");
         frontTimer.Start();
+        peekTimer.Start();
+        StartTimesForTest = times.ToString();
         Log.Write(quiet ? "向导打开（做法 / 提醒）" : "向导打开");
         if (quiet) return;
         // 上次停下的任务还在：先问要不要接着做（不开麦克风）
         if (OnlyWindow == IntPtr.Zero && PausedTask.Load() is { } saved) { ShowSavedTask(saved); return; }
+        // 上次的长任务还没做完：先问要不要接着做
+        if ((OnlyWindow == IntPtr.Zero || OfferSavedForTest) && LongTaskState.Load() is { } savedLong) { ShowLongResume(savedLong); return; }
         // 第一次用：先看一遍要用的几样设置，缺什么带你去打开
         if (!Prefs.SetupChecked && OnlyWindow == IntPtr.Zero && !startingVoice) { RunSetup(true); return; }
         ListenForQuestion();
     }
 
-    /// 提问框一打开就在听：直接说就行，不用再按 Win+H；打字也照样可以
+    /// 提问框一打开就在听：直接说就行，说完停一下就问；打字也照样可以
     private void ListenForQuestion()
     {
         if (AutoVoice && !startingVoice && OnlyWindow == IntPtr.Zero)
-            Later(0.25, () => { if (Active && goal.Length == 0 && !voice.Listening && !Voice.Typing.Opened) StartListening(false); });
+            Later(0.25, () => { if (Active && goal.Length == 0 && !voice.Listening) StartListening(false, auto: true); });
     }
 
     // MARK: 设置检查：第一次用、或者用的时候出了设置上的问题
@@ -574,7 +676,6 @@ internal sealed class Guide
             if (!Active) return;
             setupChecks = checks;
             Prefs.SetupChecked = true;
-            Voice.RetryOwnRecognizer();
             Log.Write("设置检查：" + string.Join("，", checks.Select(c => $"{c.Item} {(c.Ok switch { true => "好", false => "没好", null => "看不出" })}")));
             buddy.State = CursorBuddy.Mood.Idle;
             if (first && !checks.Any(c => c.Bad)) { BackToAsking(); return; }   // 都好：不打扰，直接问
@@ -749,7 +850,6 @@ internal sealed class Guide
                 goal = goalShown = "";
                 current = null;
                 ClearPoint();
-                if (c.Item is SetupItem.Microphone or SetupItem.Speech) Voice.RetryOwnRecognizer();
                 ShowSetupStep(L.F("✓ {0}好了。", c.Name));
                 return;
             }
@@ -799,6 +899,14 @@ internal sealed class Guide
             if (notStarted) { Close(); return; }
         }
         if (pausedTask != null || resumeFromFile) { PausedTask.Clear(); pausedTask = null; resumeFromFile = false; Log.Write("停下的任务：不做了"); }
+        // 长任务：你点了「结束」就是不做了：清单、原文、页面编号和看到哪都删掉（只有关掉、停下的才留着接着做）
+        if (longTask != null)
+        {
+            LongTaskState.Clear();
+            longTask = null;
+            longEditing = false;
+            Log.Write("长任务：你点了结束，清单和页面编号都删掉了");
+        }
         var summary = EndSummary();
         if (summary == null) { Close(); return; }
         Log.Write($"结束：停在这里（改过的不撤销），做了 {doneSays.Distinct().Count()} 步");
@@ -865,6 +973,8 @@ internal sealed class Guide
         }
         SaveRecord(finished ? "done" : "closed");
         StopWork();
+        peekTimer.Stop();
+        panel.ShowPeek(null, "");
         hooks.Remove();
         bool was = Active;
         Active = false;
@@ -889,9 +999,7 @@ internal sealed class Guide
         holdTimer.Stop();
         holding = false;
         if (voice.Listening) _ = voice.CancelAsync();
-        Voice.Typing.Close();
         panel.StopListening();
-        panel.VoiceTypingOff();
         paused = pausedByInput = looking = finished = false;
         yieldTimer.Stop();
         lastUrl = "";
@@ -909,6 +1017,9 @@ internal sealed class Guide
         fixing = null;
         setupChecks = null;
         asking = null;
+        longTask = null;
+        longEditing = false;
+        longResume = null;
         doneSays.Clear();
         panel.SetFieldPrompt(null);
         history.Clear();
@@ -1066,7 +1177,8 @@ internal sealed class Guide
             }
             screen = Screen.FromHandle(mine);
             // 以前开的那个自己的窗口不要了：关掉（只关向导自己开的）
-            if (ownWindow != IntPtr.Zero && ownWindow != mine && Native.IsWindow(ownWindow)) Native.PostMessage(ownWindow, 0x0010, IntPtr.Zero, IntPtr.Zero);
+            // （长任务里以前开的页面留着：后面的条还要回去）
+            if (longTask == null && ownWindow != IntPtr.Zero && ownWindow != mine && Native.IsWindow(ownWindow)) Native.PostMessage(ownWindow, 0x0010, IntPtr.Zero, IntPtr.Zero);
             ownWindow = taskWindow = mine;
             if (OnlyWindow != IntPtr.Zero) OnlyWindow = mine;   // 测试：以后只看、只截这个窗口
             lastUrl = url;
@@ -1116,7 +1228,7 @@ internal sealed class Guide
                                 : "The user paused the guide for a while, then let it go on; the screen may have changed.");
         buddy.State = CursorBuddy.Mood.Thinking;
         panel.ShowBusy(L.T("接着做…"));
-        if (Mode == GuideMode.Goal && plan == null && !awaitingPlan) Later(0.2, MakePlan);
+        if (Mode == GuideMode.Goal && plan == null && !awaitingPlan && longTask == null) Later(0.2, MakePlan);
         else Later(0.3, LookAgain);
     }
 
@@ -1168,10 +1280,27 @@ internal sealed class Guide
         Unpause();
         if (voice.Listening) _ = voice.CancelAsync();
         panel.StopListening();
-        Voice.Typing.Close();   // 问出去了：Windows 语音输入别再往别的程序里打字
-        panel.VoiceTypingOff();
         if (awaitingPlan) { AnswerPlan(q); return; }
         if (asking != null) { AnswerQuestion(q); return; }
+        // 在改长任务的清单：打的是改过的清单
+        if (longEditing) { LongEdited(q); return; }
+        // 你说的就是一个做法的名字（「下载账单」「帮我跑一下下载账单」「用做法 下载账单」）：照这个做法做（和 Mac 一样，用户 12-18）
+        if (startingRecipe == null && longResume == null && !fromHistoryName && OnlyWindow == IntPtr.Zero && Recipes.All() is { Count: > 0 } named &&
+            NameMatch.Pick(q, named.Select(r => r.Name).ToList()) is int ri)
+        {
+            Log.Write("提问：是一个做法的名字，照做法做");
+            StartRecipe(named[ri]);
+            return;
+        }
+        // 说的是「做过的事」里你起的名字：照那条「要做的事」再做一遍
+        if (startingRecipe == null && longResume == null && !fromHistoryName && OnlyWindow == IntPtr.Zero && TaskHistory.Named(q) is { } again)
+        {
+            Log.Write("提问：是「做过的事」里起的名字，再做一遍");
+            fromHistoryName = true;
+            try { Ask(again.Goal); }
+            finally { fromHistoryName = false; }
+            return;
+        }
         // AI 还没接上：问了也没人答。打开设置，问题留在框里，接好了按回车就问
         if (!DeskAI.Ready && startingRecipe == null && OnlyWindow == IntPtr.Zero)
         {
@@ -1182,6 +1311,9 @@ internal sealed class Guide
             return;
         }
         confirmingPlan = false;   // 计划下面又打了一句：当成改过的要求，重新列计划
+        // 问了新的：手上的长任务放下（存在本机的留着，下次打开向导还问你要不要接着做）
+        longTask = null;
+        longEditing = false;
         changes.Clear();
         SyncModeUi(false);
         setupTimer.Stop();
@@ -1222,10 +1354,19 @@ internal sealed class Guide
         if (pausedTask != null || resumeFromFile) { PausedTask.Clear(); pausedTask = null; resumeFromFile = false; }   // 问了新的：上次停下的那个不要了
         lastScrollDir = "";
         buddy.State = CursorBuddy.Mood.Thinking;
-        panel.ShowBusy(Mode == GuideMode.Goal ? L.T("正在看屏幕，想想怎么做…") : L.T("正在看屏幕…"));
+        var busyText = Mode == GuideMode.Goal ? L.T("正在看屏幕，想想怎么做…") : L.T("正在看屏幕…");
+        panel.ShowBusy(spokenAsk ? ReplyTone.YesNow() + (UserLanguage.Current.StartsWith("zh") || UserLanguage.Current.StartsWith("ja") ? "" : " ") + busyText : busyText);
         GiveBackFocus();
         // 等原来的程序回到前台、窗口重画好再截图
-        Action next = recipeRun != null ? RecipePlan : Mode == GuideMode.Goal ? MakePlan : LookAgain;
+        Action route = recipeRun != null ? RecipePlan : Mode == GuideMode.Goal ? MakePlan : LookAgain;
+        // 长任务：上次存下的接着做；新的先读完再拆清单（短任务照旧走原来快的路）
+        Action next = () =>
+        {
+            if (recipeRun == null && longResume is { } saved) { longResume = null; ResumeLong(saved); return; }
+            longResume = null;
+            if (recipeRun == null && lookingAt == null && LongTask.Reason(q, files.Count > 0) is { } why) { StartLong(why); return; }
+            route();
+        };
         // 问题里写了文件、文件夹的路径（粘贴的）：文件当成放进来的，文件夹列出里面有什么
         if (recipeRun == null)
         {
@@ -1348,6 +1489,13 @@ internal sealed class Guide
             ct.ThrowIfCancellationRequested();
             looking = false;
             if (paused) { ShowPaused(); return; }
+            // AI 说这是长任务（要先读完一大段字才知道怎么做）：先读、拆清单，不按这个计划
+            if (made.Long && longTask == null && recipeRun == null && lookingAt == null)
+            {
+                Log.Write("计划：AI 说这是长任务");
+                StartLong("ai plan");
+                return;
+            }
             plan = made;
             if (WebNote() is { } wn) made.Note = made.Note.Length > 0 ? made.Note + "\n" + wn : wn;
             // 要交成果、没说做成什么：问一句（AI 没问的话向导自己加上）
@@ -1423,8 +1571,6 @@ internal sealed class Guide
         planAnswers.Add(answer.EndsWith(Recommended, StringComparison.Ordinal) ? answer[..^Recommended.Length] : answer);
         if (voice.Listening) _ = voice.CancelAsync();
         panel.StopListening();
-        Voice.Typing.Close();
-        panel.VoiceTypingOff();
         AskPlanQuestion();
     }
 
@@ -1433,8 +1579,6 @@ internal sealed class Guide
         awaitingPlan = false;
         if (voice.Listening) _ = voice.CancelAsync();
         panel.StopListening();
-        Voice.Typing.Close();
-        panel.VoiceTypingOff();
         panel.SetFieldPrompt(null);
         panel.SetHeard(goalShown);
         if (recipeRun is { } rr && plan is { } rp)
@@ -1519,7 +1663,7 @@ internal sealed class Guide
     private void ListenForAnswer()
     {
         if (!AutoVoice || OnlyWindow != IntPtr.Zero) return;
-        Later(0.3, () => { if (Active && Answering && !voice.Listening && !Voice.Typing.Opened) StartListening(false); });
+        Later(0.3, () => { if (Active && Answering && !voice.Listening) StartListening(false, auto: true); });
     }
 
     /// 前台还给任务窗口：截图里它是平时的样子（只在你刚在提问框里打完字时这样做，你在用别的窗口时不抢）
@@ -1767,13 +1911,15 @@ internal sealed class Guide
         doing = false;
         // 任务窗口不在前面（你在用别的窗口）：小条上写「后台做」
         if (AutoWanted) panel.RunTitle = !TaskInFront() ? L.T("后台做") : Mode == GuideMode.Goal ? L.T("帮我做") : "";
+        // 长任务：第几条
+        if (longTask is { Started: true } lt) panel.RunTitle = L.F("第 {0}/{1} 条", lt.Current + 1, lt.Items.Count);
         panel.SetRun(AutoWanted && fixing == null, AutoWanted ? totalSteps : stepCount, RunMax());
         current = null;
         ClearPoint();
         if (AutoWanted && fixing == null && !checkpointing)
         {
             // 交接：每 25 步、连着 3 次动手屏幕都没变、或者到了保险的步数：AI 看一眼，决定接着做还是停
-            string? why = runSteps > HardStop ? "cap" : noChangeRun >= 3 ? "no-change" : stepCount > (BudgetForTest ?? MaxStepsAuto) ? "segment" : null;
+            string? why = runSteps > (HardStopForTest ?? HardStop) ? "cap" : noChangeRun >= 3 ? "no-change" : stepCount > (BudgetForTest ?? MaxStepsAuto) ? "segment" : null;
             if (why != null)
             {
                 stepCount--; totalSteps--; runSteps--;
@@ -1791,7 +1937,7 @@ internal sealed class Guide
         }
         EnsureTaskWindow();
         FollowWindow();
-        if (taskWindow != IntPtr.Zero && (!Native.IsWindow(taskWindow) || Native.IsIconic(taskWindow)))
+        if (!FakeWindowsForTest && taskWindow != IntPtr.Zero && (!Native.IsWindow(taskWindow) || Native.IsIconic(taskWindow)))
         {
             stepCount--; totalSteps--; runSteps--;
             buddy.State = CursorBuddy.Mood.Idle;
@@ -1887,6 +2033,15 @@ internal sealed class Guide
             ct.ThrowIfCancellationRequested();
             looking = false;
             if (paused) { stepCount--; ShowPaused(); return; }
+            // AI 第一眼就说这是长任务（要先读完一大段字才知道怎么做）：先读、拆清单
+            if (step.LongTask && longTask == null && history.Count == 0 && recipeRun == null && fixing == null && lookingAt == null)
+            {
+                queued.Clear();
+                stepCount--; totalSteps--; runSteps--;
+                Log.Write($"第 {n} 步：AI 说这是长任务");
+                StartLong("ai");
+                return;
+            }
             doing = true;   // 从这里起是「做这一步」：暂停要等它做完
             step.FrontWindow = fg;
             if (fromAi) RecipeAfterAi(step);
@@ -1933,6 +2088,7 @@ internal sealed class Guide
     /// 先问 UI Automation；前台窗口里读不出几样有名字的东西时（游戏、远程桌面、有的网页），再认屏幕上的字补上
     private async Task<List<Item>> ReadScreen(Shot shot, IntPtr fg, IntPtr only, CancellationToken ct)
     {
+        if (ItemsForTest is { } fakeItems) return fakeItems(taskWindow);
         var focus = fg != IntPtr.Zero ? Rectangle.Intersect(Native.VisibleBounds(fg), shot.Area) : Rectangle.Empty;
         if (focus.Width < 16 || focus.Height < 16) focus = shot.Area;
         // 正文：窗口上面四分之一（标题栏、标签页、工具栏）以外的地方
@@ -2072,6 +2228,8 @@ internal sealed class Guide
                 Later(1.5, () => RunSetup(false));
                 return;
             }
+            // 长任务：这一条做好了，接着做下一条
+            if (LongItemDone(step.Say)) return;
             if (Mode == GuideMode.Goal) { Result(step.Say); return; }
             panel.ShowMessage(step.Say, GuidePanel.Kind.Done);
             // 指给我看、一起做：你跟着做了好几步，可以存成做法，下次向导照着做
@@ -2099,6 +2257,17 @@ internal sealed class Guide
             TryAnotherWay(step, "后台任务不碰你的窗口",
                 "this task runs in the background: do not click, scroll or type in the user's window. Use open_page to open the page you need in the guide's own window, read_page to read it, and save_file for the result."))
             return;
+        // 测试（--long-test）：不真的点、不真的填，当成做了
+        if (FakeActionsForTest && AutoWanted && kind is StepKind.Open or StepKind.Change or StepKind.Type or StepKind.Scroll or StepKind.Key)
+        {
+            current = null;
+            lastActionTicks = Environment.TickCount64;
+            history.Add(step.Say + (kind == StepKind.Type ? $" (the guide typed \"{step.Text}\" into {step.Field})" : " (the guide clicked it)"));
+            doneSays.Add(step.Say);
+            if (step.Done) { Finish(); return; }
+            Later(0.05, LookAgain);
+            return;
+        }
         PointAt(step, number);
         if (typing)
         {
@@ -2899,6 +3068,8 @@ internal sealed class Guide
             Later(1.5, () => RunSetup(false));
             return;
         }
+        // 长任务：这一条做好了，接着做下一条（最后一条做完 FinishLong 自己给结果）
+        if (LongItemDone(text ?? L.T("好了 ✓"))) return;
         if (Mode == GuideMode.Goal) { Result(text); return; }
         finished = true;
         panel.SetRun(false, 0, 0);
@@ -3218,19 +3389,35 @@ internal sealed class Guide
                     history.Add(step.Say + $" (the guide read {path}; its content, for later steps:\n<file-content>\n{Attachments.Body(f, 6000)}\n</file-content>)");
                 }
             }
+            else if (step.Kind == StepKind.OpenPage && OpenPageForTest is { } fakeOpen)
+            {
+                // 测试（--long-test）：模拟的浏览器
+                if (longTask != null) await LongNote(taskWindow);
+                var opened = fakeOpen(step.Text);
+                bool ok = opened != IntPtr.Zero;
+                if (ok) SwitchTask(opened);
+                history.Add(step.Say + (ok ? $" (the guide opened {step.Text} in its own browser window, behind the user's window; the next look shows it)" : " (the page did not open)"));
+                if (ok) { lastUrl = step.Text; if (longTask != null) await LongNote(taskWindow, step.Text, spot: false); }
+            }
             else if (step.Kind == StepKind.OpenPage && Web.Trial && await Web.TabForWindowAsync(taskWindow) is long nearTab)
             {
+                // 长任务：要开新的一页了，先记下这一页看到哪（回来时滚回这里）
+                if (longTask != null) await LongNote(taskWindow);
                 // 试验：有扩展：在任务窗口里新开一个标签页（窗口不拉到前面），之后照样按编号点、填、滚
                 bool ok = await Web.OpenTabAsync(step.Text, nearTab);
                 ct.ThrowIfCancellationRequested();
                 Log.Write(ok ? "开网页：扩展在任务窗口里开了新标签页" : "开网页：扩展没开成");
                 history.Add(step.Say + (ok ? $" (the guide opened {step.Text} in a new tab of the task window; the next look shows it, and you can click, type and scroll there)"
                                            : " (the page did not open; use the page's own links and search instead)"));
+                // 长任务：新开的这一页给个编号（以前开的留着，回得去）
+                if (ok && longTask != null) await LongNote(taskWindow, step.Text, spot: false);
             }
             else if (step.Kind == StepKind.OpenPage)
             {
+                if (longTask != null) await LongNote(taskWindow);
                 bool ok = await OpenOwnWindowAsync(step.Text, taskWindow);
                 ct.ThrowIfCancellationRequested();
+                if (ok && longTask != null) await LongNote(taskWindow, step.Text, spot: false);
                 Log.Write(ok ? "开网页：在自己的窗口里，你的窗口还在前面" : "开网页：没开成");
                 history.Add(step.Say + (ok ? $" (the guide opened {step.Text} in its own browser window, behind the user's window; the next look shows it)"
                                            : " (the guide could not open the page: no Chrome or Edge window is open; ask the user to open one, or click instead)"));
@@ -3651,6 +3838,12 @@ internal sealed class Guide
     private void StopTask(string reason, string done, string left, string summary, bool impossible)
     {
         buddy.State = CursorBuddy.Mood.Idle;
+        // 长任务：只停这一条（不存成「停下的任务」：清单存着）
+        if (longTask is { Started: true } stuckLong && stuckLong.Current >= 0 && stuckLong.Current < stuckLong.Items.Count)
+        {
+            LongStuck(reason);
+            return;
+        }
         var p = new PausedTask
         {
             Goal = WithoutFiles(goal), GoalShown = goalShown, Summary = summary, Reason = reason, Done = done, Left = left,
@@ -3696,6 +3889,15 @@ internal sealed class Guide
 
     /// 测试用：存在本机的停下的任务，向导重开以后显示的那段话
     public static string? SavedTaskTextForTest() => PausedTask.Load() is { } p ? StoppedText(p, true) : null;
+
+    /// 「换个办法」：接着做，但不重复刚才没成的那几下
+    private void OtherWay()
+    {
+        if (!Active) return;
+        Log.Write("换个办法");
+        ContinueTask();
+        history.Add("The user asked the guide to try a different way: do not repeat the last actions; if a picker or a click did not work, type the value into the field instead, or use another control.");
+    }
 
     /// 「继续做」：停下的任务从交接说明接着做；向导重开过的，先把目标、做过的都拿回来
     private void ContinueTask()
@@ -3907,8 +4109,6 @@ internal sealed class Guide
         confirmingPlan = true;
         if (voice.Listening) _ = voice.CancelAsync();
         panel.StopListening();
-        Voice.Typing.Close();
-        panel.VoiceTypingOff();
         panel.SetFieldPrompt(null);
         buddy.State = CursorBuddy.Mood.Idle;
         panel.SetRun(false, 0, 0);

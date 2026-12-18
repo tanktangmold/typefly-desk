@@ -3,7 +3,7 @@
 #   ./build.sh   → build/Typefly-Desk-Windows-<版本>.zip
 set -e
 cd "${0:A:h}"
-VERSION=0.8.0
+VERSION=0.10.0
 OUT=build
 NAME=Typefly-Desk-Windows-$VERSION
 PKG=$OUT/$NAME
@@ -12,6 +12,8 @@ rm -rf $PKG
 mkdir -p $PKG/files $OUT/obj/guide
 $DOTNET publish TypeflyGuide.csproj -c Release -nologo -v q -p:Version=$VERSION -o $OUT/obj/guide
 cp $OUT/obj/guide/TypeflyGuide.exe $PKG/files/
+# 说话提问：和输入法同一个本机识别（whisper.cpp）。放在 exe 旁边；没装进去时向导会去输入法的文件夹里找
+cp asr/typefly_asr.dll asr/typefly_asr_sse.dll asr/WHISPER_LICENSE.txt $PKG/files/
 cp installer/install-guide.ps1 installer/uninstall-guide.ps1 $PKG/files/
 # 试验（12-17 前）：浏览器扩展（Mac 和 Windows 共用），只在向导自己的测试浏览器配置里加载
 mkdir -p $PKG/files/extension && cp ../extension/manifest.json ../extension/sw.js ../extension/page.js $PKG/files/extension/

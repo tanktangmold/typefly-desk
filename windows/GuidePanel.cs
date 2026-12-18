@@ -37,6 +37,11 @@ internal sealed partial class GuidePanel : Form
     private readonly RoundButton pause = new(), close = new();
     private readonly RoundButton revise = new(), teach = new(), handOver = new();
     private readonly RoundButton goOn = new(), otherWay = new();
+    // 长任务（0.10.0）的卡片：清单（开始 / 改清单 / 看原文）、等你放文件（继续 / 跳过这条）、卡住的一条（换个办法 / 再试一次 / 跳过这条）、接着做 / 不要了
+    private readonly RoundButton[] cards = { new(), new(), new(), new() };
+    private readonly Action?[] cardActions = new Action?[4];
+    private int cardCount;
+    private bool listEditing;   // 在改长任务的清单：框里一行一条，Shift+回车换行
     // 做法：做完的任务存成做法、打开成果文件夹、「我的做法」（再跑、定时、提醒）
     private readonly RoundButton saveRecipe = new(), openFolder = new(), myRecipes = new(), watchMe = new(), history = new(), lookTogether = new();
     public event Action? SaveRecipePressed, OpenFolderPressed, RecipesPressed, WatchPressed, HistoryPressed, LookTogetherPressed;
@@ -80,7 +85,13 @@ internal sealed partial class GuidePanel : Form
     private const int FieldMaxLines = 6;
     private bool answering;   // 在等你回答（计划里的问题、做到一半问你的）：输入框用来回答
     private string? fieldPrompt;
-    private readonly RoundButton mic = new();   // 麦克风：点一下说话，再点一下就问
+    private readonly VoiceOrb mic = new();   // 语音图标（和 Mac 一样）：点一下说话，再点一下就问；在听时是会动的声波
+    // 正在做的那个窗口的小图（它不在最前面时）：点一下拿到最前面
+    private readonly WindowPeek peek = new();
+    public event Action? PeekClicked;
+    // 语音模型还没下：「下载语音模型（约 488 MB）」/「取消下载」
+    private readonly RoundButton download = new();
+    private bool downloadShown;
     // 放入文件：输入框里麦克风左边的回形针（也可以把文件拖到面板上）；放进来的文件在输入框下面一排小块，点一下去掉
     private readonly RoundButton attach = new();
     private readonly List<RoundButton> fileChips = new();
@@ -88,7 +99,7 @@ internal sealed partial class GuidePanel : Form
     public event Action<int>? FileRemoved;
     private readonly ToolTip tips = new();
     private Font? textDraftFont, codeFont;
-    private bool draftIsCode, listening, voiceTyping;
+    private bool draftIsCode, listening, transcribing;
     private readonly HashSet<Button> shownButtons = new();
     private string? openUrl;
     private bool openFollows, atBottom, busy, messageShown, buttonsShown, draftShown;
@@ -128,8 +139,10 @@ internal sealed partial class GuidePanel : Form
         Text = "Typefly Desk";
         BackColor = back;
         ForeColor = fore;
+        // 不闪：自己画的底（输入框、分段的圆角底）先画在内存里；画底时不盖住上面的按钮
+        DoubleBuffered = true;
 
-        title.Text = L.T("找不到在哪？问 Typefly Desk");
+        title.Text = L.T("找不到在哪？问小飞");
         title.ForeColor = fore;
         hint.Text = L.T("双击 Ctrl 收起 · 第二下按住不放说话 · Esc 结束");
         hint.ForeColor = dim;
@@ -165,8 +178,9 @@ internal sealed partial class GuidePanel : Form
         draft.TabStop = false;
         // 底下只留一行小字；长的说明放在鼠标移上去的提示里
         footnote.Text = L.T("双击 Ctrl 开关 · 第二下按住说话 · Esc 结束 · 截图只发给你设好的 AI，不保存") + " · " + Program.Version;
-        tips.SetToolTip(footnote, L.T("打开就在听：直接说，说完按回车就问；也可以打字（一打字就不听了）。说的话由 Windows 的语音识别转成文字，和 Win+H 一样。" +
+        tips.SetToolTip(footnote, L.T("打开就在听：直接说，说完停一下就问；也可以打字（一打字就不听了）。说的话在这台电脑上转成文字（和 Typefly 输入法同一个语音模型），不上传。" +
                             "要看下一步时才截一次屏：截图和问题只发给你在「设置」里选的 AI 服务，不保存。") + "\nTypefly Desk " + Program.Version);
+        footnote.AutoEllipsis = true;
         footnote.ForeColor = dim;
         footnote.AutoSize = false;
         spinner.ForeColor = GuideTheme.Accent;
@@ -209,8 +223,30 @@ internal sealed partial class GuidePanel : Form
         tips.SetToolTip(watchMe, L.T("你自己做一遍，向导记下每一步，存成做法：下次它照着做，也能定时做。密码、验证码不记"));
         tips.SetToolTip(saveRecipe, L.T("把刚才这件事存下来、起个名字：下次向导照着做（大部分步骤不用再问 AI），还能定时做"));
         tips.SetToolTip(myRecipes, L.T("存好的做法：再跑一次、设定时；还有提醒"));
+        // 「看我做」「我的做法」「做过的事」：和 Mac 一样是做法按钮那一排里的蓝字（还没提问时才有）
+        foreach (var b in Links)
+        {
+            b.Visible = false;   // 排好位置以后才露出来
+            b.BackColor = back;
+            b.ForeColor = GuideTheme.Accent;
+        }
+        download.Click += (_, _) =>
+        {
+            if (Asr.Downloading) Asr.CancelDownload();
+            else _ = Asr.DownloadAsync();
+            ShowDownloadState();
+        };
+        Asr.Changed += () => { try { if (IsHandleCreated) BeginInvoke(ShowDownloadState); } catch { } };
+        peek.Visible = false;
+        peek.Click += (_, _) => PeekClicked?.Invoke();
+        tips.SetToolTip(peek, L.T("小飞正在这个窗口里做事。点一下把它拿到最前面。"));
         goOn.Click += (_, _) => ContinuePressed?.Invoke();
         otherWay.Click += (_, _) => OtherWayPressed?.Invoke();
+        for (int ci = 0; ci < cards.Length; ci++)
+        {
+            int k = ci;
+            cards[ci].Click += (_, _) => { if (k < cardCount) cardActions[k]?.Invoke(); };
+        }
         StyleAutoPick();
         autoPick.Click += (_, _) =>
         {
@@ -230,10 +266,9 @@ internal sealed partial class GuidePanel : Form
             b.BackColor = buttonBack;
             b.ForeColor = fore;
         }
-        mic.Text = "\uE720";   // Segoe 图标字体里的麦克风（放在输入框里面的右边）
         mic.Under = GuideTheme.Field;
-        mic.TextAlign = ContentAlignment.MiddleCenter;
-        StyleMic();
+        mic.IconFamily = IconFamily();
+        mic.AccessibleName = L.T("语音提问");
         tips.SetToolTip(mic, L.T("说出你的问题：点一下开始，说完再点一下（也可以双击 Ctrl、第二下按住不放说）"));
         attach.Text = "\uE723";   // 回形针
         attach.Under = GuideTheme.Field;
@@ -317,6 +352,8 @@ internal sealed partial class GuidePanel : Form
             if (e.KeyCode == Keys.A && e.Control) { e.SuppressKeyPress = true; field.SelectAll(); return; }
             if (e.KeyCode != Keys.Enter) return;
             e.SuppressKeyPress = true;
+            // 在改长任务的清单：Shift+回车换一行（加一条）
+            if (listEditing && e.Shift) { field.SelectedText = "\r\n"; return; }
             if (listening) MicPressed?.Invoke();   // 在听的时候按回车：说完了，就问
             else Submitted?.Invoke(field.Text);
         };
@@ -329,21 +366,17 @@ internal sealed partial class GuidePanel : Form
             if ((ModifierKeys & (Keys.Control | Keys.Alt)) != 0) return;
             BeginInvoke(() => { if (listening && field.Text != heardText) TypedWhileListening?.Invoke(); });
         };
-        mic.Paint += (_, e) =>
-        {
-            // 在听：按钮底下一条白线跟着音量长短（看得出麦克风有没有声音）
-            if (!listening || micLevel <= 0) return;
-            int h = Math.Max(2, mic.Height / 10), w = (int)(mic.Width * Math.Min(1f, micLevel));
-            using var b = new SolidBrush(Color.FromArgb(235, 255, 255, 255));
-            e.Graphics.FillRectangle(b, 0, mic.Height - h - 1, w, h);
-        };
         sound.Click += (_, _) => OpenPressed?.Invoke("ms-settings:sound", false);
-        Controls.AddRange(new Control[] { title, hint, field, mic, attach, spinner, messageHost, expandAll, draft, change, keep, fill, run, copy, open, next, start, fix, recheck, skip, setup, settings, close, end, pause, revise, teach, handOver, sound, autoPick, goOn, otherWay, saveRecipe, openFolder, myRecipes, watchMe, history, lookTogether, footnote, modeHint });
+        Controls.AddRange(new Control[] { title, hint, field, mic, attach, spinner, messageHost, expandAll, draft, change, keep, fill, run, copy, open, next, start, fix, recheck, skip, setup, settings, close, end, pause, revise, teach, handOver, sound, autoPick, goOn, otherWay, saveRecipe, openFolder, myRecipes, watchMe, history, lookTogether, footnote, modeHint, peek, download });
         Controls.AddRange(modeButtons);
+        Controls.AddRange(cards);
     }
 
     // end 也在这里（一样的字体、边框），但不排在下面那一排里：它固定在右上角
-    private Button[] Buttons => new[] { change, keep, fill, run, copy, open, next, start, fix, recheck, skip, setup, settings, close, end, revise, teach, handOver, sound, goOn, otherWay, saveRecipe, openFolder, myRecipes, watchMe, history, lookTogether };
+    private Button[] Buttons => new[] { change, keep, fill, run, copy, open, next, start, fix, recheck, skip, setup, settings, close, end, revise, teach, handOver, sound, goOn, otherWay, saveRecipe, openFolder, download, lookTogether, cards[0], cards[1], cards[2], cards[3] };
+    /// 做法按钮那一排右边的蓝字（还没提问时）
+    private Button[] Links => new Button[] { watchMe, myRecipes, history };
+    private bool LinksShown => !InTask;
     private static readonly Color StopRed = Color.FromArgb(206, 58, 52);
 
     /// 「暂停」灰色；暂停了变成紫色的「继续」
@@ -461,13 +494,8 @@ internal sealed partial class GuidePanel : Form
         if (b.Text != text) { b.Text = text; Relayout(); }
     }
 
-    private void StyleMic()
-    {
-        bool on = listening || voiceTyping;
-        mic.BackColor = on ? GuideTheme.Danger : fieldBack;   // 平时：输入框里一个灰色的小麦克风；在听：红底
-        mic.ForeColor = on ? Color.White : dim;
-        mic.Invalidate();
-    }
+    /// 语音图标：没在听是灰色话筒；在听是声波；在认字是走动的亮光
+    private void StyleMic() => mic.SetLook(transcribing ? VoiceOrb.Look.Thinking : listening ? VoiceOrb.Look.Waiting : VoiceOrb.Look.Off);
 
     protected override bool ShowWithoutActivation => true;
 
@@ -478,6 +506,7 @@ internal sealed partial class GuidePanel : Form
             var cp = base.CreateParams;
             cp.ExStyle |= Native.WS_EX_TOOLWINDOW | Native.WS_EX_TOPMOST;
             cp.ClassStyle |= 0x00020000;   // CS_DROPSHADOW：浅色的面板放在白网页上也看得出边
+            cp.Style |= 0x02000000;        // WS_CLIPCHILDREN：画面板的底时不盖住按钮、输入框（不闪）
             return cp;
         }
     }
@@ -540,9 +569,6 @@ internal sealed partial class GuidePanel : Form
         messageShown = false;
         shownButtons.Clear(); wideButton = null;
         openUrl = null;
-        shownButtons.Add(myRecipes);
-        shownButtons.Add(watchMe);
-        shownButtons.Add(history);
         buttonsShown = true;
         answering = false;
         SetFieldPrompt(null);
@@ -550,6 +576,16 @@ internal sealed partial class GuidePanel : Form
         StyleModes();
         Relayout();
         FocusField();
+    }
+
+    /// 先建好（不显示）：窗口和里面每个控件的句柄、字体、排版。第一次打开时就只剩摆出来
+    public void Prewarm()
+    {
+        if (fontScale > 0 && IsHandleCreated) return;
+        _ = Handle;
+        foreach (Control c in Controls) _ = c.Handle;
+        _ = IconFamily();
+        Relayout();
     }
 
     /// 点回形针：选文件（可以多选）
@@ -728,7 +764,7 @@ internal sealed partial class GuidePanel : Form
     public Rectangle? ToggleOnScreen => Collapsed ? notch.ToggleOnScreen : Visible && pause.Visible ? RectangleToScreen(pause.Bounds) : null;
     /// 测试用：下面那一排里写着 text 的按钮在屏幕上的位置（没显示就是 null）
     public Rectangle? ButtonOnScreen(string text) =>
-        Visible && !Collapsed && shownButtons.FirstOrDefault(b => BaseText(b) == text && b.Visible) is { } b ? RectangleToScreen(b.Bounds) : null;
+        Visible && !Collapsed && shownButtons.Concat(Links).FirstOrDefault(b => BaseText(b) == text && b.Visible) is { } b ? RectangleToScreen(b.Bounds) : null;
     public string ShownMessageForTest => message.Text;
     /// 已完成约百分之几（-1：还不知道）
     public int Percent = -1;
@@ -895,6 +931,9 @@ internal sealed partial class GuidePanel : Form
 
     /// 测试用：现在显示的按钮上的字
     public IReadOnlyList<string> ButtonTextsForTest => shownButtons.Select(BaseText).ToList();
+    /// 测试用：做法按钮那一排右边的蓝字（看我做、我的做法、做过的事）
+    public string LinkBoundsForTest => string.Join(" ", Links.Select(b => $"{b.Text}:{b.Visible}:{b.Bounds}")) + $" seg={segBox} scale={fontScale}";
+    public IReadOnlyList<string> LinkTextsForTest => LinksShown ? Links.Select(b => b.Text).ToList() : new List<string>();
     public void ClickButtonForTest(string text) { foreach (var b in shownButtons.ToList()) if (BaseText(b) == text) { b.PerformClick(); return; } }
     /// 测试用：正在倒计时的按钮上写的字（没在倒计时是空的）
     public string CountdownForTest => countdownButton?.Text ?? "";
@@ -1026,11 +1065,11 @@ internal sealed partial class GuidePanel : Form
         field.Text = "";
         if (answering)
         {
-            field.PlaceholderText = byKey ? L.T("在听…说完松开 Ctrl") : L.T("在听…直接说，说完按回车（也可以打字）");
+            field.PlaceholderText = byKey ? L.T("在听…说完松开 Ctrl") : L.T("在听…直接说，说完停一下（也可以打字）");
             return;
         }
-        SetMessage((byKey ? L.T("在听…说完松开 Ctrl 就问") : L.T("在听…直接说，说完按回车就问（也可以打字）")) +
-                   (micName.Length > 0 ? "\n" + L.F("麦克风：{0}（说话时麦克风按钮下面的白线会动）", micName) : ""),
+        SetMessage((byKey ? L.T("在听…说完松开 Ctrl 就问") : L.T("在听…直接说，说完一停我就去做（也可以打字）")) +
+                   (micName.Length > 0 ? "\n" + L.F("麦克风：{0}", micName) : ""),
                    Kind.Info, false, L.T("在听…"));
         SetButtons(null, false, false, false);
     }
@@ -1038,11 +1077,9 @@ internal sealed partial class GuidePanel : Form
     /// 在听时的音量（0–1）：画在麦克风按钮下面
     public void SetLevel(float level)
     {
-        if (!listening) { micLevel = 0; return; }
-        level = Math.Clamp(level, 0, 1);
-        if (Math.Abs(level - micLevel) < 0.02f) return;
-        micLevel = level;
-        mic.Invalidate();
+        if (!listening) { micLevel = 0; mic.SetLevel(0); return; }
+        micLevel = Math.Clamp(level, 0, 1);
+        mic.SetLevel(micLevel);
     }
 
     public float LevelForTest => micLevel;
@@ -1063,29 +1100,33 @@ internal sealed partial class GuidePanel : Form
         Present();
     }
 
-    /// 用的是 Windows 语音输入（Win+H）：它把说的话打进输入框，回车照常是问
-    public void ShowVoiceTyping(bool byKey)
+    /// 说话提问要先下载语音模型：说清楚，给「下载语音模型」；下载时这一行写进度（可以取消）
+    public void ShowVoiceDownload(string text)
     {
-        listening = false;
-        voiceTyping = true;
-        StyleMic();
-        if (answering)
-        {
-            field.PlaceholderText = L.T("在听（Windows 语音输入）…说完按回车（也可以打字）");
-            return;
-        }
-        SetMessage(byKey ? L.T("在听（Windows 语音输入）…说完松开 Ctrl 就问")
-                         : L.T("在听（Windows 语音输入）…直接说，说完按回车就问（也可以打字）"),
-                   Kind.Info, false, L.T("在听…"));
+        SetMessage(text, Kind.Info, false, L.T("要下载语音模型"));
+        downloadShown = true;
         SetButtons(null, false, false, false);
+        ShowDownloadState();
     }
 
-    public void VoiceTypingOff()
+    private void ShowDownloadState()
     {
-        if (!voiceTyping) return;
-        voiceTyping = false;
-        StyleMic();
-        if (answering) SetFieldPrompt(fieldPrompt);
+        if (!downloadShown) return;
+        if (Voice.Ready)
+        {
+            downloadShown = false;
+            SetMessage(L.T("语音模型下好了：双击 Ctrl、第二下按住不放说，或者点话筒说。"), Kind.Done, false, L.T("好了 ✓"));
+            SetButtons(null, false, false, false);
+            return;
+        }
+        download.Text = Asr.Downloading
+            ? L.F("取消下载（{0}%）", (int)(Math.Max(0, Asr.Progress) * 100))
+            : L.F("下载语音模型（约 {0} MB）", Asr.SizeMB);
+        download.BackColor = Asr.Downloading ? buttonBack : GuideTheme.Accent;
+        download.ForeColor = Asr.Downloading ? fore : Color.White;
+        if (!Asr.Downloading && Asr.LastError is { } err) { message.Text = err; message.ForeColor = errorColor; }
+        if (!shownButtons.Contains(download)) { shownButtons.Add(download); buttonsShown = true; }
+        Relayout();
     }
 
     /// 你开始打字了：不再显示「在听」
@@ -1123,13 +1164,43 @@ internal sealed partial class GuidePanel : Form
         field.SelectionStart = field.TextLength;
     }
 
-    public void StopListening()
+    /// 不听了。transcribing：说完了、在认字（图标换成走动的亮光，认完调 Transcribed）
+    public void StopListening(bool transcribing = false)
     {
-        if (!listening) return;
+        this.transcribing = transcribing;
+        if (!listening) { StyleMic(); return; }
         listening = false;
         StyleMic();
         if (answering) SetFieldPrompt(fieldPrompt);
     }
+
+    /// 认完字了
+    public void Transcribed()
+    {
+        transcribing = false;
+        StyleMic();
+    }
+
+    public bool TranscribingForTest => transcribing;
+    public VoiceOrb.Look OrbLookForTest => mic.Shown;
+
+    // MARK: 正在做的窗口的小图
+
+    /// 摆上 / 换掉 / 拿掉小图（image 是 null：拿掉）。图归面板管（换下来的放掉）
+    public void ShowPeek(Bitmap? image, string app)
+    {
+        if (image != null) peek.Set(image, app);
+        else peek.Clear();
+        bool want = image != null;
+        if (want == peekShown) return;   // 只是换了一张图：它自己重画
+        peekShown = want;
+        if (fontScale > 0) Relayout();
+    }
+    private bool peekShown;
+    public bool PeekShownForTest => peekShown && peek.Visible;
+    public string PeekCaptionForTest => peek.Caption;
+    public Rectangle? PeekOnScreen => Visible && peek.Visible ? RectangleToScreen(peek.Bounds) : null;   // 面板显示着时 peek.Visible 才可信
+    public void ClickPeekForTest() => PeekClicked?.Invoke();
 
     public void ShowStep(int number, string say, bool done, string? url, bool pointing, string? note = null, bool yours = false)
     {
@@ -1163,6 +1234,48 @@ internal sealed partial class GuidePanel : Form
         Present();
     }
 
+    /// 一张卡片：一段话 + 几个按钮（最多 4 个，第一个可以是主要的蓝色按钮）。长任务的清单、等你放文件、卡住的一条都用它
+    public void ShowCard(string text, string pillText, IReadOnlyList<(string Title, bool Primary, Action Do)> actions, Kind kind = Kind.Info)
+    {
+        SetMessage(text, kind, false, pillText);
+        shownButtons.Clear(); wideButton = null;
+        openUrl = null;
+        cardCount = Math.Min(actions.Count, cards.Length);
+        for (int i = 0; i < cards.Length; i++)
+        {
+            cardActions[i] = i < cardCount ? actions[i].Do : null;
+            if (i >= cardCount) continue;
+            cards[i].Text = actions[i].Title;
+            cards[i].BackColor = actions[i].Primary ? GuideTheme.Accent : buttonBack;
+            cards[i].ForeColor = actions[i].Primary ? Color.White : fore;
+            shownButtons.Add(cards[i]);
+        }
+        buttonsShown = true;
+        Relayout();
+        Present();
+    }
+
+    /// 测试用：卡片上的按钮（按摆的先后）
+    public IReadOnlyList<string> CardTitlesForTest =>
+        Enumerable.Range(0, cardCount).Where(i => shownButtons.Contains(cards[i])).Select(i => BaseText(cards[i])).ToList();
+
+    /// 改长任务的清单：一行一条放进输入框，改好按回车（Shift+回车换行）
+    public void EditField(string text, string prompt, string pillText)
+    {
+        SetMessage(prompt + "\n" + L.T("（要加一行：按 Shift+回车换行）"), Kind.Info, false, pillText);
+        SetButtons(null, false, false, false);
+        listEditing = true;
+        SetFieldPrompt(prompt);
+        field.Text = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+        FocusField();
+        field.Select(field.TextLength, 0);
+        Relayout();
+    }
+
+    /// 测试用：往输入框里放字、按回车
+    public void SetFieldTextForTest(string text) => field.Text = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+    public void PressEnterForTest() => Submitted?.Invoke(field.Text);
+
     public void ShowMessage(string text, Kind kind, bool? next = null)
     {
         SetMessage(text, kind, false, kind switch { Kind.Done => L.T("好了 ✓"), Kind.Error => L.T("出了点问题"), _ => L.T("等你") });
@@ -1191,6 +1304,8 @@ internal sealed partial class GuidePanel : Form
     private void SetMessage(string text, Kind kind, bool isBusy, string pillText)
     {
         StopCountdown();
+        if (listEditing) { listEditing = false; SetFieldPrompt(null); }
+        if (pillText != L.T("要下载语音模型")) downloadShown = false;
         pendingPill = pillText;
         draftShown = false;
         choices.Clear();
@@ -1271,7 +1386,8 @@ internal sealed partial class GuidePanel : Form
         textDraftFont = F(14);
         codeFont = new Font("Consolas", 13 * s, FontStyle.Regular, GraphicsUnit.Pixel);
         draft.Font = draftIsCode ? codeFont : textDraftFont;
-        mic.Font = new Font(IconFamily(), 14 * s, FontStyle.Regular, GraphicsUnit.Pixel);
+        foreach (var b in Links) b.Font = F(11.5f);
+        autoPick.Font = F(11);
         attach.Font = new Font(IconFamily(), 14 * s, FontStyle.Regular, GraphicsUnit.Pixel);
         foreach (var c in fileChips) c.Font = F(12);
         foreach (var b in modeButtons) b.Font = F(12);
@@ -1280,11 +1396,13 @@ internal sealed partial class GuidePanel : Form
     }
 
     /// 图标字体：Windows 11 是 Segoe Fluent Icons，Windows 10 是 Segoe MDL2 Assets
-    private static string IconFamily()
+    private static string IconFamily() => iconFamily.Value;
+    // 列出装了哪些字体要几十毫秒：只看一次
+    private static readonly Lazy<string> iconFamily = new(() =>
     {
-        using var fonts = new System.Drawing.Text.InstalledFontCollection();
-        return fonts.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
-    }
+        using var f = new Font("Segoe Fluent Icons", 12f);
+        return f.Name == "Segoe Fluent Icons" ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+    });
 
     internal static string UiFamily()
     {
@@ -1325,15 +1443,17 @@ internal sealed partial class GuidePanel : Form
         title.SetBounds(pad, y + (bh - ts.Height) / 2, Math.Min(ts.Width, Math.Max(1, right - pad - gap)), ts.Height);
         hint.Visible = false;   // 快捷键写在最下面那一行小字里
         y += bh + gap;
-        // 输入框：圆角的灰底（OnPaint 画），字在里面；麦克风在框里的右边
-        int micW = (int)(30 * s), ipx = (int)(12 * s), ipy = (int)(8 * s);
-        int fieldW = inner - 2 * ipx - 2 * micW - (int)(6 * s), one = field.PreferredHeight;
+        // 输入框：圆角的灰底（OnPaint 画），字在里面；右边是回形针和语音图标（和 Mac 一样，46×30 的声波胶囊）
+        int orbW = (int)(VoiceOrb.BaseSize.Width * s), orbH = (int)(VoiceOrb.BaseSize.Height * s);
+        int clipW = (int)(28 * s), ipx = (int)(12 * s), ipy = (int)(8 * s);
+        int fieldW = inner - ipx - orbW - clipW - (int)(14 * s), one = field.PreferredHeight;
         fieldLines = FieldLines(fieldW);
         int fieldH = one + (fieldLines - 1) * LineHeight();
-        fieldBox = new Rectangle(pad, y, inner, fieldH + 2 * ipy);
-        field.SetBounds(pad + ipx, y + ipy, fieldW, fieldH);
-        mic.SetBounds(fieldBox.Right - micW - (int)(5 * s), y + (one + 2 * ipy - micW) / 2, micW, micW);
-        attach.SetBounds(mic.Left - micW - (int)(2 * s), mic.Top, micW, micW);
+        int rowH = Math.Max(one + 2 * ipy, orbH + (int)(8 * s));
+        fieldBox = new Rectangle(pad, y, inner, Math.Max(fieldH + 2 * ipy, rowH));
+        field.SetBounds(pad + ipx, y + Math.Max(ipy, (rowH - one) / 2), fieldW, fieldH);
+        mic.SetBounds(fieldBox.Right - orbW - (int)(5 * s), y + (rowH - orbH) / 2, orbW, orbH);
+        attach.SetBounds(mic.Left - clipW - (int)(2 * s), y + (rowH - clipW) / 2, clipW, clipW);
         y += fieldBox.Height + gap + (int)(2 * s);
         // 放进来的文件：一排小块（放不下就换行）
         if (fileChips.Count > 0)
@@ -1354,10 +1474,13 @@ internal sealed partial class GuidePanel : Form
         message.Visible = messageShown;
         spinner.Visible = messageShown && busy;
         expandAll.Visible = messageShown && collapsedMessage != fullMessage;
+        peek.Visible = messageShown && peekShown;
         if (messageShown)
         {
             int off = busy ? (int)(26 * s) : 0;
-            int mw = inner - off;
+            int pw = (int)(WindowPeek.BaseSize.Width * s), ph = (int)(WindowPeek.BaseSize.Height * s);
+            bool withPeek = peekShown;
+            int mw = inner - off - (withPeek ? pw + (int)(8 * s) : 0);
             var ms = TextRenderer.MeasureText(message.Text, message.Font, new Size(mw, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             // 最多占屏幕的 45%：再多就在这一块里滚（滚到最后，看到最新的）
             int maxH = (int)(wa.Height * 0.45);
@@ -1383,6 +1506,11 @@ internal sealed partial class GuidePanel : Form
             }
             int sp = (int)(18 * s);
             spinner.SetBounds(pad, y + (int)(2 * s), sp, sp);
+            if (withPeek)
+            {
+                peek.SetBounds(pad + inner - pw, y, pw, ph);
+                hostH = Math.Max(hostH, ph);
+            }
             y += hostH + gap;
             if (expandAll.Visible)
             {
@@ -1437,6 +1565,8 @@ internal sealed partial class GuidePanel : Form
             {
                 if (b == end || !shownButtons.Contains(b)) continue;
                 int bw = TextRenderer.MeasureText(SizeText(b), b.Font).Width + (int)(30 * s);
+                // 长任务的卡片有三四个按钮：一排放不下就换行
+                if (x > pad && x + bw > pad + inner && cards.Contains(b)) { x = pad; y += h + (int)(6 * s); }
                 b.SetBounds(x, y, bw, h);
                 x += bw + (int)(8 * s);
             }
@@ -1449,24 +1579,37 @@ internal sealed partial class GuidePanel : Form
             int h = (int)(28 * s), ins = (int)(2 * s), x = pad + ins;
             foreach (var b in modeButtons)
             {
-                int bw = TextRenderer.MeasureText(SizeText(b), b.Font).Width + (int)(26 * s);
+                int bw = TextRenderer.MeasureText(SizeText(b), b.Font).Width + (int)(20 * s);
                 b.SetBounds(x, y + ins, bw, h - 2 * ins);
                 x += bw;
             }
             segBox = new Rectangle(pad, y, x + ins - pad, h);
-            autoPick.Font = modeHint.Font;
-            int aw = TextRenderer.MeasureText(autoPick.Text, autoPick.Font).Width + (int)(16 * s);
-            autoPick.SetBounds(pad + inner - aw, y, aw, h);
+            // 右边：还没提问时「看我做」「我的做法」「做过的事」（蓝字），最右边「不回的时候：… ▾」；放不下时它省略
+            x = segBox.Right + (int)(6 * s);
+            foreach (var b in Links)
+            {
+                b.Visible = LinksShown;
+                if (!LinksShown) continue;   // 不看 b.Visible：面板自己还没显示时它总是 false
+                int lw = TextRenderer.MeasureText(b.Text, b.Font).Width + (int)(4 * s);
+                b.SetBounds(x, y, lw, h);
+                x += lw + (int)(1 * s);
+            }
+            autoPick.AutoEllipsis = true;
+            int aw = Math.Min(TextRenderer.MeasureText(autoPick.Text, autoPick.Font).Width + (int)(12 * s), pad + inner - x - (int)(2 * s));
+            autoPick.Visible = aw > (int)(40 * s);
+            autoPick.SetBounds(pad + inner - Math.Max(1, aw), y, Math.Max(1, aw), h);
             y += h + (int)(6 * s);
-            var mh = TextRenderer.MeasureText(modeHint.Text, modeHint.Font, new Size(inner, int.MaxValue), TextFormatFlags.WordBreak);
-            modeHint.SetBounds(pad, y, inner, mh.Height + 2);
-            y += mh.Height + (int)(8 * s);
+            // 一行灰字说明（放不下就省略，全文在鼠标移上去的提示里）
+            modeHint.AutoEllipsis = true;
+            int mh = TextRenderer.MeasureText("中Ag", modeHint.Font).Height;
+            modeHint.SetBounds(pad, y, inner, mh + 2);
+            y += mh + (int)(8 * s);
         }
-        var fs = TextRenderer.MeasureText(footnote.Text, footnote.Font, new Size(inner, int.MaxValue), TextFormatFlags.WordBreak);
-        footnote.SetBounds(pad, y, inner, fs.Height + 2);
-        y += fs.Height + (int)(16 * s);
+        int fh = TextRenderer.MeasureText("中Ag", footnote.Font).Height;
+        footnote.SetBounds(pad, y, inner, fh + 2);
+        y += fh + (int)(16 * s);
 
-        int top = atBottom ? wa.Bottom - y - (int)(36 * s) : wa.Top;   // 上边贴着屏幕顶：就是展开的刘海
+        int top = atBottom ? wa.Bottom - y - (int)(36 * s) : wa.Top + (int)(10 * s);   // 和 Mac 一样：屏幕上方正中间，离顶上留一点，四个角都圆
         placed = new Rectangle(wa.X + (wa.Width - w) / 2, top, w, y);
         // 你拖到的地方：放在那里，但不出工作区（太高的从上往下放得下多少放多少）
         if (freePos is { } fp)
@@ -1489,13 +1632,16 @@ internal sealed partial class GuidePanel : Form
     private void Place(int height)
     {
         int w = placed.Width, h = Math.Max(1, height);
-        Bounds = new Rectangle(placed.X, placed.Y, w, h);
-        int d = (int)Math.Round(32 * (fontScale > 0 ? fontScale : 1));
-        using var path = new GraphicsPath();
-        if (Floating) path.AddArc(0, 0, d, d, 180, 90);
-        else path.AddLine(0, 0, 0, 0);
-        if (Floating) path.AddArc(w - d, 0, d, d, 270, 90);
-        else path.AddLine(w, 0, w, 0);
+        var want = new Rectangle(placed.X, placed.Y, w, h);
+        if (Bounds != want) Bounds = want;
+        // 形状只在大小变了时重做（每换一句话都重做会整块重画、闪一下）
+        if (outline != null && shapeSize == want.Size) return;
+        shapeSize = want.Size;
+        int d = (int)Math.Round(2 * GuideRadius * (fontScale > 0 ? fontScale : 1));   // 和 Mac 一样：圆角 16，四个角都圆
+        d = Math.Max(2, Math.Min(d, Math.Min(w, h)));
+        var path = new GraphicsPath();
+        path.AddArc(0, 0, d, d, 180, 90);
+        path.AddArc(w - d, 0, d, d, 270, 90);
         path.AddArc(w - d, h - d, d, d, 0, 90);
         path.AddArc(0, h - d, d, d, 90, 90);
         path.CloseFigure();
@@ -1503,18 +1649,21 @@ internal sealed partial class GuidePanel : Form
         Region = new Region(path);
         old?.Dispose();
         outline?.Dispose();
-        outline = (GraphicsPath)path.Clone();
-        Invalidate();
+        outline = path;
+        Invalidate(false);
     }
+
+    private const float GuideRadius = 16;
+    private Size shapeSize;
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
         var g = e.Graphics;
         float s = fontScale > 0 ? fontScale : 1;
-        if (field.Visible) GuideTheme.FillRound(g, fieldBox, 10 * s, fieldBack);
+        if (field.Visible) GuideTheme.FillRound(g, fieldBox, 12 * s, fieldBack);
         if (draft.Visible) GuideTheme.FillRound(g, draftBox, 8 * s, fieldBack);
-        if (modeButtons[0].Visible) GuideTheme.FillRound(g, segBox, 8 * s, fieldBack);
+        if (modeButtons[0].Visible) GuideTheme.FillRound(g, segBox, 7 * s, fieldBack);
         if (outline != null)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;

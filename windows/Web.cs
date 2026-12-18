@@ -219,4 +219,32 @@ internal static class Web
         var all = string.Join("\n\n", parts);
         return all.Length > max ? all[..max] : all;
     }
+
+    // MARK: 长任务（LongTask.cs）：这个窗口现在这一页的网址；按网址在所有标签里找
+
+    /// 这个浏览器窗口正显示的标签页的网址（没连上扩展、不认识这个窗口就是 null）
+    public static async Task<string?> TabUrlAsync(IntPtr hwnd)
+    {
+        if (await TabForWindowAsync(hwnd) is not long tab) return null;
+        if (await WebBridge.CallAsync("tabs", new JsonObject(), 6000) is not JsonArray tabs) return null;
+        foreach (var t in tabs)
+            if (t?["id"]?.GetValue<long>() == tab) return t["url"]?.GetValue<string>();
+        return null;
+    }
+
+    /// 这个网址开在哪个标签里（哪个窗口都算，没显示着的也算）：换到那个标签（只换标签，不抢前台），回来它的标题；没有就是 null
+    public static async Task<string?> ActivateByUrlAsync(string url)
+    {
+        if (!Trial || !WebBridge.Connected) return null;
+        if (await WebBridge.CallAsync("tabs", new JsonObject(), 6000) is not JsonArray tabs) return null;
+        foreach (var t in tabs)
+        {
+            if (t == null || !LongPages.SameUrl(t["url"]?.GetValue<string>() ?? "", url)) continue;
+            if (t["id"]?.GetValue<long>() is not long id) continue;
+            if (await WebBridge.CallAsync("activate", new JsonObject { ["tabId"] = id }, 6000) is not JsonObject) return null;
+            lastTabTicks = 0;
+            return t["title"]?.GetValue<string>() ?? "";
+        }
+        return null;
+    }
 }

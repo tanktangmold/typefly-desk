@@ -20,6 +20,7 @@ Typefly Desk is an open-source helper for macOS and Windows. You talk to it, it 
 | You can't find a setting | "Where do I turn off notification previews?" It circles the place, or does it for you |
 | The app or site is in a language you can't read | Ask in your own language. It reads the screen and does the task |
 | Form filling and clicking | "Change the stock to 20 and save it." You get a list of what changed, before and after |
+| A long brief across several pages | "Join the campaign in this announcement." It reads the page to the end, shows you a checklist, then works through it item by item |
 | You do the same thing every week | Do it once yourself, save it as a skill, schedule it |
 
 ## How it works with you
@@ -27,11 +28,20 @@ Typefly Desk is an open-source helper for macOS and Windows. You talk to it, it 
 - **Hands-free (Mac).** Say "Hey Typefly" (Chinese: 呼叫小飞) and the task in one breath. No key, no Return. Interrupt any time: "stop", "no, the other one".
 - **It answers out loud (Mac)** with the voices built into macOS. Pick one per language in Settings, and download the “Premium” ones for the most natural sound.
 - **You see where it clicks.** A small flying cursor and a ripple show each action. Your own mouse pointer stays yours.
+- **Long tasks: read first, then act.** Give it a file, an announcement or a web page to follow: it reads everything, splits it into a checklist (where, what, done when), then does one item at a time. It moves back and forth between pages, carries a copied number from one step into a later form, uploads files, and can resume where it stopped.
+- **It answers in the language you ask in.** Even when the page is in Japanese or English, ask in Chinese and every answer and spoken reply stays in Chinese. Button names keep their original text so you can find them, but they are not read aloud in a foreign voice. Switch languages yourself and it follows.
 - **It does not stop to ask at every step.** It asks when the decision is really yours.
 - **It checks its own work** and shows the changes when it's done.
 - **Payments and passwords stay with you.** It leaves them to you.
 
 Press Esc at any time to stop.
+
+## Download
+
+From [Releases](https://github.com/tanktangmold/typefly-desk/releases/latest):
+
+- **Windows**: `Typefly-Desk-Windows-<version>.zip`. Unzip, double-click “安装 Typefly Desk.cmd”; it opens Get Started when done.
+- **macOS**: `Typefly-Desk-Mac-<version>.zip`. Unzip and drag Typefly Desk to Applications. It is not notarized yet: if macOS blocks the first launch, open System Settings › Privacy & Security and click “Open Anyway”.
 
 ## Give other AI hands (MCP)
 
@@ -48,6 +58,7 @@ qwen mcp add typefly-desk "/Applications/Typefly Desk.app/Contents/MacOS/Typefly
 
 - **Claude Desktop**, and **DeepSeek** through Cherry Studio or ChatWise (DeepSeek has no official MCP desktop app): add `{"mcpServers": {"typefly-desk": {"command": "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide", "args": ["--mcp"]}}}`.
 - **ChatGPT on the web** cannot reach a local server.
+- **Windows**: use `"%LOCALAPPDATA%\Programs\Typefly\Guide\TypeflyGuide.exe" --mcp` instead. The Connect other AI page in Settings has a ready-made command for each app with a Copy button.
 - **Any other AI**: give it the command above with `--mcp`, or the URL `http://127.0.0.1:47821/mcp` with the header `Authorization: Bearer <token>` shown in Settings.
 
 The `--mcp` command only relays to the running Typefly Desk, so macOS permissions stay with Typefly Desk. It listens on 127.0.0.1 only, refuses requests from web pages, and still never presses payment, delete or send buttons or fills password fields.
@@ -57,17 +68,19 @@ The `--mcp` command only relays to the running Typefly Desk, so macOS permission
 - You choose the AI: your ChatGPT plan (official sign-in), a Claude API key, or any OpenAI-compatible service. To act on your screen the model must be able to read images.
 - While working it sends a screenshot of the task window and your request straight from your computer to that AI service. There is no server of ours in between.
 - Keys are stored in the macOS Keychain, or encrypted for your Windows account.
-- On the Mac, speech is recognized on the device. The wake word is off until you turn it on, and nothing is uploaded or saved while it waits for its name.
+- Speech is recognized on your computer (macOS on-device recognition; on Windows the same local whisper model as Typefly AI Keyboard). The wake word is off until you turn it on, and nothing is uploaded or saved while it waits for its name.
 
 ## Status
 
 | | macOS | Windows |
 |---|---|---|
-| Version | 0.17.0 | 0.8.0 |
-| Lets Claude / ChatGPT / Gemini work the computer (MCP) | ✓ | not yet |
+| Version | 0.18.0 | 0.10.0 |
+| Lets Claude / ChatGPT / Gemini work the computer (MCP) | ✓ | ✓ |
+| Long tasks: read first, checklist, item by item, resume | ✓ | ✓ |
+| Ask by voice (on-device recognition) | ✓ | ✓ |
 | Do it for me / show me where / skills / history | ✓ | ✓ |
-| Hands-free conversation, wake word, spoken answers, drawing on the screen | ✓ | not yet |
-| Interface language | 12 languages (English, Simplified and Traditional Chinese, Japanese, Korean, Vietnamese, Thai, Spanish, French, German, Russian, Portuguese); follows your Mac | Chinese |
+| Wake word, spoken answers, drawing on the screen | ✓ | not yet |
+| Interface language | 12 languages (English, Simplified and Traditional Chinese, Japanese, Korean, Vietnamese, Thai, Spanish, French, German, Russian, Portuguese); follows your Mac | the same 12, switchable in Settings |
 
 Needs macOS 26.4 or later on Apple silicon, or Windows 11 x64. This is early software: it can misread a screen. Watch it on anything important.
 
@@ -89,9 +102,10 @@ cd windows
 ./build.sh               # writes build/Typefly-Desk-Windows-<version>.zip
 ```
 
-## Also on your phone
+## Typefly keyboards
 
-[Typefly AI Keyboard](https://apps.apple.com/app/apple-store/id6838579900?pt=129798777&ct=github-desk&mt=8) for iPhone: type in your own language and send it in theirs.
+- [Typefly AI Keyboard for Mac & Windows](https://github.com/tanktangmold/typefly-keyboard) (free): type in your own language, press one key, and it goes out translated. A separate tool from Typefly Desk: the keyboard handles typing, Desk clicks through apps for you.
+- [Typefly AI Keyboard](https://apps.apple.com/app/apple-store/id6838579900?pt=129798777&ct=github-desk&mt=8) for iPhone: type in your own language and send it in theirs.
 
 ## License
 

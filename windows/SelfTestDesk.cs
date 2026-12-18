@@ -33,6 +33,7 @@ internal static class SelfTestDesk
         DeskStore.ForgetForTest();
         int sends = HostAI.Sends;
         using var fake = new FakeAI();
+        L.UseForTest("zh-Hans");   // 下面对的都是中文原文
         try
         {
             Prompts(check);
@@ -52,6 +53,7 @@ internal static class SelfTestDesk
             DeskStore.FolderForTest = null;
             DeskStore.ForgetForTest();
             HostAI.Sends = sends;
+            L.UseForTest(null);
         }
     }
 
@@ -241,25 +243,112 @@ internal static class SelfTestDesk
         await f.SaveForTest(fake.Url + "/v1", "new-key");   // 图里看得到「已存好」、模型
         foreach (var s in Enum.GetValues<AIService>())
         {
+            if (s == AIService.Keyboard && HostAI.HostExe() == null) continue;   // 没装输入法：不列它
             f.PickForTest(s);
             await Task.Delay(300);
             check($"设置：选「{DeskAI.Title(s)}」马上记住", DeskAI.Service == s);
-            if (!Unseen) continue;
-            using var bmp = new Bitmap(f.Width, f.Height);   // 只读的下拉框、输入框里的提示字画不进这种图（系统的限制）
-            f.DrawToBitmap(bmp, new Rectangle(Point.Empty, f.Size));
-            bmp.Save(Path.Combine(dir, $"desk-settings-{s}.png".ToLowerInvariant()), ImageFormat.Png);
+            if (Unseen) Shot(f, Path.Combine(dir, $"desk-settings-{s}.png".ToLowerInvariant()));
         }
+        f.PickForTest(AIService.Other);
         check("设置：自己填的地址，「服务商」写着「自己填」", f.ProviderForTest == "自己填", f.ProviderForTest);
+        Pages(f, dir, check);
         check("手机版链接", PhoneApp.Url == "https://apps.apple.com/app/apple-store/id6838579900?pt=129798777&ct=desk-win&mt=8");
         using (var qr = QrCode.Encode(PhoneApp.Url).ToBitmap(6)) qr.Save(Path.Combine(dir, "desk-qr.png"), ImageFormat.Png);
         bool quit = false;
         using var menu = DeskTray.BuildMenu(() => quit = true);
         var names = menu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToList();
         menu.Items[^1].PerformClick();
-        check("右下角的菜单：打开提问框、做过的事、设置、手机版、退出", names.SequenceEqual(new[] { "打开提问框（双击 Ctrl）", "做过的事…", "设置…", "iPhone 上的 Typefly AI 键盘…", "退出 Typefly Desk" }) && quit,
-              string.Join(" / ", names));
+        var want = new List<string> { "叫小飞来（双击 Ctrl）", "做过的事…" };
+        if (DeskSettings.StepsLeft() > 0) want.Add("开始使用…");
+        want.AddRange(new[] { "设置…", "iPhone 上的 Typefly AI 输入法…", "退出 Typefly Desk" });
+        check("右下角的菜单：和 Mac 菜单栏一样（叫小飞、做过的事、开始使用、设置、手机版、退出）", names.SequenceEqual(want) && quit, string.Join(" / ", names));
         using var icon = typeof(DeskTray).Assembly.GetManifestResourceStream("Typefly.ico");
         check("右下角的图标在程序里", icon != null);
+        Languages(check);
+    }
+
+    /// 每一页：浅色和深色，中文、英文、日文各画一张（desk-<语言>-<浅/深>-<页>.png），和 Mac 的图对着看
+    private static void Pages(DeskSettings f, string dir, CheckFn check)
+    {
+        var titles = f.NavForTest.Select(n => n.Text).ToList();
+        check("设置左栏：开始使用、AI 服务、快捷键、声音、接入其他 AI、通用、推荐用 Typefly AI 输入法",
+              titles.SequenceEqual(new[] { "开始使用", "AI 服务", "快捷键", "声音", "接入其他 AI", "通用", "推荐用 Typefly AI 输入法" }), string.Join(" / ", titles));
+        foreach (var id in DeskSettings.PageIds)
+        {
+            f.ShowPage(id);
+            check($"设置：「{id}」这一页有内容", f.PageForTest == id && f.ContentForTest.Any());
+        }
+        f.ShowPage("voice");
+        check("声音：回答的语气七种，默认通顺", f.ContentForTest.OfType<DeskCard>().SelectMany(c => c.Rows).OfType<DeskPickRow>()
+              .Any(r => r.Title == "回答的语气" && r.Items.Count == 7 && r.Value == "通顺") && ReplyStyles.Current == "smooth");
+        f.ShowPage("general");
+        var langRow = f.ContentForTest.OfType<DeskCard>().SelectMany(c => c.Rows).OfType<DeskPickRow>().FirstOrDefault(r => r.Title == "界面语言");
+        check("通用：界面语言有「跟随系统」和 12 种", langRow?.Items.Count == 13 && langRow.Value == "跟随系统", langRow?.Value ?? "（没有这一行）");
+        L.UseForTest(null);
+        langRow?.Pick(2);   // English（菜单里点了以后稍后才换：等一下）
+        for (int i = 0; i < 10 && L.Chosen != "en"; i++) Pump();
+        Pump();
+        check("换成 English：存下来，设置窗口马上换成英文", L.Chosen == "en" && L.Language == "en" && f.Text == "Typefly Desk Settings" && f.NavForTest[0].Text != "开始使用", f.Text + " / " + f.NavForTest[0].Text);
+        L.Chosen = "auto";
+        L.UseForTest("zh-Hans");
+        bool mcp = Mcp.On;
+        if (!mcp) Mcp.On = true;   // 图里看得到怎么接
+        bool wasDark = DeskUi.Dark;
+        try
+        {
+            if (!Unseen) return;
+            foreach (var dark in new[] { false, true })
+                foreach (var lang in new[] { "zh-Hans", "en", "ja" })
+                {
+                    DeskUi.Dark = dark;
+                    L.UseForTest(lang);
+                    f.RebuildForTest();
+                    foreach (var id in DeskSettings.PageIds)
+                    {
+                        f.ShowPage(id);
+                        Shot(f, Path.Combine(dir, $"desk-{lang}-{(dark ? "dark" : "light")}-{id}.png"));
+                    }
+                }
+        }
+        finally
+        {
+            if (!mcp) Mcp.On = false;
+            DeskUi.Dark = wasDark;
+            L.UseForTest("zh-Hans");
+            f.RebuildForTest();
+        }
+    }
+
+    /// 界面语言：每条界面文字 11 种语言都有译文（表是编译进程序的）；占位符对得上
+    private static void Languages(CheckFn check)
+    {
+        int missing = 0, bad = 0;
+        var first = new List<string>();
+        foreach (var (code, _) in L.Languages)
+        {
+            if (code == "zh-Hans") continue;
+            L.UseForTest(code);
+            foreach (var zh in new[] { "开始使用", "接上 AI", "让其他 AI 用小飞操作这台电脑", "AI 服务", "通用", "界面语言", "做过的事…", "共 {0} 次" })
+            {
+                if (!L.Has(code, zh)) { missing++; if (first.Count < 5) first.Add($"{code}:{zh}"); }
+                else if (zh.Contains("{0}") && !L.T(zh).Contains("{0}")) { bad++; if (first.Count < 5) first.Add($"{code}:{zh}"); }
+            }
+        }
+        L.UseForTest("zh-Hans");
+        check("界面语言：设置窗口的字 11 种语言都有译文", missing == 0 && bad == 0, string.Join(" ", first));
+    }
+
+    private static void Pump()
+    {
+        for (int i = 0; i < 6; i++) { Application.DoEvents(); Thread.Sleep(15); }
+    }
+
+    private static void Shot(Form f, string path)
+    {
+        Pump();
+        using var bmp = new Bitmap(f.Width, f.Height);   // 输入框里的提示字画不进这种图（系统的限制）
+        f.DrawToBitmap(bmp, new Rectangle(Point.Empty, f.Size));
+        bmp.Save(path, ImageFormat.Png);
     }
 
     /// 没接 AI 时提问：不截屏、不问，打开设置，问题留在框里

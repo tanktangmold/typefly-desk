@@ -109,8 +109,12 @@ internal static class ScreenShot
     /// 截屏幕上的一块。向导自己的窗口（提问框、圈、小圆点）都设了「不进截图」，不会被截进去。
     /// only 不是 0 时（测试）只截那一个窗口自己画的内容，挡在它前面的别的窗口不会进来
     /// keep 不是 0 时（截整块屏幕）：只留 keep 那个程序的窗口（含它的菜单、对话框）和任务栏，别的窗口都涂黑——你的别的窗口不发给 AI
+    /// 测试用（--long-test）：不真的截屏，给一张假的
+    public static Func<Rectangle, float, Shot>? FakeForTest;
+
     public static Shot Capture(Rectangle area, float scale, IntPtr only = default, IntPtr keep = default)
     {
+        if (FakeForTest is { } fake) return fake(area, scale);
         Bitmap bmp;
         if (area.Width < 1 || area.Height < 1)
         {

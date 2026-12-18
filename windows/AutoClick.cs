@@ -95,15 +95,6 @@ internal static class AutoClick
         return true;
     }
 
-    /// Win+H：Windows 自带的语音输入（开着时再按一次就关）
-    public static void PressWinH()
-    {
-        Key(0x5B, false);
-        Key('H', false);
-        Key('H', true);
-        Key(0x5B, true);
-    }
-
     /// 关掉开着的下拉列表
     public static void PressEscape()
     {

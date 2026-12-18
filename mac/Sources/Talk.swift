@@ -120,8 +120,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
             }
             return
         }
-        let u = AVSpeechUtterance(string: text)
-        u.voice = sampling.flatMap { Voices.voice(for: $0) } ?? Self.voice(for: text)
+        // 0.18.1：整句用你说话的语言的声音；外文按钮名不念（见 UserLanguage）
+        let u = AVSpeechUtterance(string: sampling == nil ? UserLanguage.speakable(text) : text)
+        u.voice = sampling.flatMap { Voices.voice(for: $0) } ?? Voices.voice(for: UserLanguage.current)
         sampling = nil
         if let v = Self.volumeForTest { u.volume = v }
         speakingNow = u

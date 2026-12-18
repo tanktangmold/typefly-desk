@@ -135,6 +135,11 @@ final class FlyView: NSView {
 
 /// 小飞住的那一小块窗口：跟着鼠标走，飞去「点」，画画时拿笔
 final class CursorBuddy: NSWindow {
+    // 不占屏幕的自测（--long-test）：窗口不摆出来（照样排版、能画成图）
+    override func orderFrontRegardless() { if !GuidePanel.invisibleForTest { super.orderFrontRegardless() } }
+    override func makeKeyAndOrderFront(_ sender: Any?) { if !GuidePanel.invisibleForTest { super.makeKeyAndOrderFront(sender) } }
+    override func orderFront(_ sender: Any?) { if !GuidePanel.invisibleForTest { super.orderFront(sender) } }
+
     enum State { case idle, thinking, listening }
 
     var state: State = .idle
@@ -285,6 +290,11 @@ final class CursorBuddy: NSWindow {
 
 /// 一小块透明的窗口，鼠标穿得过去，读屏、按位置找东西都当它不存在；放完自己消失
 final class Ripple: NSWindow {
+    // 不占屏幕的自测（--long-test）：窗口不摆出来（照样排版、能画成图）
+    override func orderFrontRegardless() { if !GuidePanel.invisibleForTest { super.orderFrontRegardless() } }
+    override func makeKeyAndOrderFront(_ sender: Any?) { if !GuidePanel.invisibleForTest { super.makeKeyAndOrderFront(sender) } }
+    override func orderFront(_ sender: Any?) { if !GuidePanel.invisibleForTest { super.orderFront(sender) } }
+
     nonisolated(unsafe) private static var showing: [Ripple] = []
     nonisolated(unsafe) static var shownForTest: [NSPoint] = []
     static var windowForTest: Int { showing.last?.windowNumber ?? 0 }

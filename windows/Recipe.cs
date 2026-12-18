@@ -973,3 +973,34 @@ Reply with one JSON object with exactly these keys: ok, title, recipe, repeat, d
         return x;
     }
 }
+
+/// 叫名字就做（和 Mac 版 Recipes.swift 的 NameMatch 一样，用户 12-18）：你说的话是不是在叫某个做法、某条「做过的事」的名字。
+/// 整句就是名字，或者名字前后只多了「帮我」「用技能」「跑一下」这类几个字；说了「用技能 / 运行技能」时名字在哪都算。名字最长的先比
+internal static class NameMatch
+{
+    private static string Norm(string s) => new string(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+    private static readonly string[] Filler =
+    {
+        "帮我", "请", "麻烦", "你", "给我", "再", "跑一下", "跑一遍", "运行", "执行", "做一下", "做一遍", "来一下", "一下", "吧", "啊", "呀", "现在",
+        "please", "run", "do", "now", "again", "お願い", "して", "してください",
+    };
+
+    public static int? Pick(string said, IReadOnlyList<string> names)
+    {
+        var q = Norm(said);
+        if (q.Length == 0) return null;
+        bool explicitCall = System.Text.RegularExpressions.Regex.IsMatch(said, "(用|运行|跑|执行)(一下)?(这个)?(技能|做法)|run (the )?skill|use (the )?skill|スキル",
+                                                                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        foreach (var k in Enumerable.Range(0, names.Count).OrderByDescending(i => names[i].Length))
+        {
+            var n = Norm(names[k]);
+            if (n.Length < 2 || !q.Contains(n)) continue;
+            if (q == n || explicitCall) return k;
+            var rest = q.Replace(n, "");
+            foreach (var w in Filler) rest = rest.Replace(w, "");
+            if (rest.Length == 0) return k;
+        }
+        return null;
+    }
+}

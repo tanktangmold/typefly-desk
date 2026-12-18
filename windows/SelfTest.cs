@@ -197,16 +197,14 @@ internal static class SelfTest
         return 0;
     }
 
-    /// 测试用：--find-switch microphone|speech <输出文件>：打开那一页设置，看向导能不能自己找到要拨的开关（只看，不拨）。
+    /// 测试用：--find-switch microphone <输出文件>：打开那一页设置，看向导能不能自己找到要拨的开关（只看，不拨）。
     /// 设置窗口是这次打开的就关掉
     public static async Task<int> FindSwitchAsync(string[] args)
     {
         var which = args.Length > 1 ? args[1] : "microphone";
         var outFile = args.Length > 2 ? args[2] : Path.Combine(Path.GetTempPath(), "find-switch.txt");
-        var check = which == "speech"
-            ? new SetupCheck { Item = SetupItem.Speech, Name = "联机语音识别", Url = "ms-settings:privacy-speech", Switches = SetupChecks.SpeechSwitches }
-            : new SetupCheck { Item = SetupItem.Microphone, Name = "麦克风", Url = "ms-settings:privacy-microphone", Switches = SetupChecks.MicSwitches };
-        var lines = new List<string> { $"which: {which}", $"allowed now: mic={Voice.MicrophoneAllowed()} speech={Voice.OnlineSpeechOn()}" };
+        var check = new SetupCheck { Item = SetupItem.Microphone, Name = "麦克风", Url = "ms-settings:privacy-microphone", Switches = SetupChecks.MicSwitches };
+        var lines = new List<string> { $"which: {which}", $"allowed now: mic={Voice.MicrophoneAllowed()}" };
         bool wasOpen = Guide.SettingsWindow() != IntPtr.Zero;
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(check.Url!) { UseShellExecute = true });
         IntPtr win = IntPtr.Zero;
@@ -235,7 +233,7 @@ internal static class SelfTest
             var area = Native.VisibleBounds(win);
             float scale = Native.ScaleAt(new Point(area.X + area.Width / 2, area.Y + area.Height / 2));
             foreach (var it in await Uia.ReadAsync(area, win, win, scale))
-                if (it.State.Split(", ").Any(p => p is "on" or "off") || SetupChecks.MicSwitches.Concat(SetupChecks.SpeechSwitches).Any(l => it.Name.Contains(l)))
+                if (it.State.Split(", ").Any(p => p is "on" or "off") || SetupChecks.MicSwitches.Any(l => it.Name.Contains(l)))
                     lines.Add($"  {it.Kind} \"{it.Name}\" [{it.State}] {it.Box}");
             try
             {
@@ -253,52 +251,37 @@ internal static class SelfTest
         return sw != null ? 0 : 2;
     }
 
-    /// 真声音测试（你同意了才跑）：打开向导开始听，先静 7 秒（以前 5 秒就自己停了），再用电脑喇叭念一句中文，看转没转成字。
-    /// 只写字数、音量、关键词对上几个，不写听到的字，不录音
+    /// 认字测试（--voice-test <目录> 语言=wav …）：把录好的 16 kHz 单声道 wav 喂给和输入法同一个本机模型（不开麦克风），
+    /// 写下每一段认出的字、录音多长、认字花了多少毫秒（第一遍含载入模型）。不问 AI
     public static async Task<int> VoiceTestAsync(string[] args)
     {
         var dir = args.Length > 1 ? args[1] : Path.Combine(Log.Folder, "voice-test");
         Directory.CreateDirectory(dir);
         var lines = new List<string>();
-        void Line(string l) { lines.Add(l); File.WriteAllLines(Path.Combine(dir, "result.txt"), lines, Encoding.UTF8); }
-        var g = Guide.Shared;
-        g.Start();
-        for (int i = 0; i < 50 && !g.VoiceForTest.Listening; i++) await Task.Delay(100);
-        var v = g.VoiceForTest;
-        Line($"started: listening={v.Listening}, device={v.Device}");
-        if (!v.Listening) { g.End(); g.Close(); return 1; }
-        await Task.Delay(7000);
-        v = g.VoiceForTest;
-        Line($"after 7 s silence: listening={v.Listening}, chars={v.Heard.Length}, restarts={v.Restarts}, max level={v.MaxLevel:0.000}");
-        const string phrase = "请把蓝色马克杯的价格改成三十九元，库存改成二十个。";
-        string voiceName = "";
-        try
+        void Line(string l) { lines.Add(l); File.WriteAllLines(Path.Combine(dir, "voice-result.txt"), lines, Encoding.UTF8); }
+        Line($"model={Asr.Downloaded} ({Asr.ModelPath}) library={Asr.LibraryFolder() ?? "none"} threads={Asr.Threads} avx2={System.Runtime.Intrinsics.X86.Avx2.IsSupported}");
+        if (!Voice.Ready) { Line("VOICE FAIL: not ready"); return 1; }
+        int fails = 0;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        await Task.Run(() => Asr.Transcribe(new float[16000]));   // 载入模型
+        Line($"load + empty run {sw.ElapsedMilliseconds} ms");
+        foreach (var a in args.Skip(2))
         {
-            using var synth = new Windows.Media.SpeechSynthesis.SpeechSynthesizer();
-            var zh = Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices.FirstOrDefault(x => x.Language.StartsWith("zh", StringComparison.OrdinalIgnoreCase));
-            if (zh != null) synth.Voice = zh;
-            voiceName = synth.Voice.DisplayName + " " + synth.Voice.Language;
-            using var stream = await synth.SynthesizeTextToStreamAsync(phrase);
-            using var ms = new MemoryStream();
-            await stream.AsStreamForRead().CopyToAsync(ms);
-            ms.Position = 0;
-            using var player = new System.Media.SoundPlayer(ms);
-            await Task.Run(player.PlaySync);
+            var parts = a.Split('=', 2);
+            if (parts.Length < 2 || !File.Exists(parts[1])) { Line($"missing {a}"); fails++; continue; }
+            var pcm = Asr.ReadWav(parts[1]);
+            for (int round = 1; round <= 2; round++)
+            {
+                sw.Restart();
+                var text = await Task.Run(() => Asr.Transcribe(pcm));
+                Line($"{parts[0]} {Path.GetFileName(parts[1])} audio={pcm.Length / 16000.0:0.0}s run{round}={sw.ElapsedMilliseconds} ms: {text}");
+                if (text.Length == 0) fails++;
+            }
         }
-        catch (Exception e) { Line($"speak failed: {e.GetType().Name}"); }
-        await Task.Delay(4000);
-        v = g.VoiceForTest;
-        var words = new[] { "马克杯", "价格", "库存", "蓝色" };
-        int hit = words.Count(w => v.Heard.Contains(w));
-        bool number = v.Heard.Contains("39") || v.Heard.Contains("三十九");
-        Line($"spoke with {voiceName}: listening={v.Listening}, chars={v.Heard.Length}, key words {hit}/{words.Length}, number 39={number}, " +
-             $"max level={v.MaxLevel:0.000}, sound seconds={v.SoundTicks / 10.0:0.0}, restarts={v.Restarts}");
-        Line($"panel: {g.PanelForTest.CurrentMessage.Split('\n')[0]}");
-        Line(v.Listening && hit >= 2 ? "VOICE PASS" : "VOICE FAIL");
-        g.End();
-        await Task.Delay(500);
-        g.Close();
-        return hit >= 2 ? 0 : 1;
+        // 繁体换简体、凭空的字幕落款
+        Line($"simplify: {Asr.ToSimplified("請把藍色馬克杯的價格改成三十九元")} | phantom: \"{Asr.Clean("谢谢观看")}\"");
+        Line(fails == 0 ? "VOICE PASS" : $"VOICE FAIL ({fails})");
+        return fails == 0 ? 0 : 1;
     }
 
     /// 做法：参数换算（11 月存的 12 月跑）、存和读、改名、成果文件（xlsx / docx / csv）、下载收集、定时的下一次、一句话设定时、按钮和「我的做法」窗口
@@ -930,7 +913,7 @@ internal static class SelfTest
                 // 面板：提问时有「我的做法」；做完了有「存成做法」「打开文件夹」
                 panel.ShowAsking(Screen.FromControl(panel), GuideMode.Together);
                 await Task.Delay(200);
-                Check("提问框下面有「我的做法」", panel.ButtonTextsForTest.Contains("我的做法") && panel.ButtonOnScreen("我的做法") != null, string.Join(" | ", panel.ButtonTextsForTest));
+                Check("提问时做法那一排右边有「我的做法」（蓝字，和 Mac 一样）", panel.LinkTextsForTest.Contains("我的做法") && panel.ButtonOnScreen("我的做法") != null, panel.LinkBoundsForTest);
                 panel.ShowResult("做完了 ✓ 下载了 11 月的账单。\n\n成果（1 个文件）：乐天账单_2026年11月.pdf");
                 panel.ResultExtras(true, true);
                 await Task.Delay(300);
@@ -975,6 +958,8 @@ internal static class SelfTest
     {
         var dir = args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "typefly-guide-selftest");
         Directory.CreateDirectory(dir);
+        if (args.Contains("--open-time")) return await OpenTime.RunAsync(dir);
+        if (args.Contains("--panel-only")) return await PanelLook.RunAsync(dir);
         var report = new StringBuilder();
         int failed = 0;
         void Check(string name, bool ok, string detail = "")
@@ -1495,9 +1480,6 @@ internal static class SelfTest
                       saved.Contains("还剩这些：设好期间再搜") && saved.Contains("已完成约 60%") && saved.Contains("先把「RMS」放到前面"), saved.Split('\n')[0]);
                 PausedTask.Clear();
                 Check("「结束」以后存着的任务就删掉", Guide.SavedTaskTextForTest() == null);
-                bool vt = Prefs.VoiceTyping;
-                Prefs.VoiceTyping = !vt;
-                Check("测试用的那一份不改你的语音设置（「以后都用 Win+H」）", Prefs.VoiceTyping == vt);
                 panel.Percent = 40;
                 panel.SetRun(true, 12, 25);
                 panel.Percent = -1;
@@ -1574,7 +1556,6 @@ internal static class SelfTest
                 new() { Item = SetupItem.AI, Ok = true, Name = "AI 服务" },
                 new() { Item = SetupItem.Capture, Ok = true, Name = "截屏" },
                 new() { Item = SetupItem.Microphone, Ok = false, Name = "麦克风", Problem = "桌面程序不能用麦克风（说话提问用不了）", Url = "ms-settings:privacy-microphone" },
-                new() { Item = SetupItem.Speech, Ok = false, Required = false, Name = "联机语音识别", Problem = "没开（建议打开）", Url = "ms-settings:privacy-speech" },
             };
             panel.ShowSetup(SetupChecks.Describe(fakeChecks, true), SetupChecks.NextFix(fakeChecks)?.Name, false);
             await Task.Delay(300);
@@ -1584,9 +1565,9 @@ internal static class SelfTest
             var micStep = fakeChecks[2];
             micStep.Why = "这样我才能听到你说话：不用打字，直接说就能问。";
             micStep.Action = "点「打开设置」，向导把要打开的开关圈给你，你自己拨一下。";
-            Check("一步一步设置：必须的在前（麦克风，再联机语音识别）",
-                  SetupChecks.Steps(fakeChecks).Select(c => c.Item).SequenceEqual(new[] { SetupItem.Microphone, SetupItem.Speech }));
-            panel.ShowSetupStep(1, 2, "麦克风", "第一次用，先把这几样设置好。\n" + micStep.Why + "\n" + micStep.Action + "\n好了以后向导自己会看到，自动进下一步。",
+            Check("一步一步设置：只剩麦克风（联机语音识别那一项没有了）",
+                  SetupChecks.Steps(fakeChecks).Select(c => c.Item).SequenceEqual(new[] { SetupItem.Microphone }));
+            panel.ShowSetupStep(1, 1, "麦克风", "第一次用，先把这几样设置好。\n" + micStep.Why + "\n" + micStep.Action + "\n好了以后向导自己会看到，自动进下一步。",
                                 true, false, false);
             await Task.Delay(300);
             SavePanel(panel, Path.Combine(dir, "panel-setup-step.png"));
@@ -1606,10 +1587,11 @@ internal static class SelfTest
             panel.ShowAuto(4, "点左边的「山田 太郎」");
             await Task.Delay(300);
             var wa = Screen.FromControl(panel).WorkingArea;
-            bool flush = panel.Top == wa.Top && Math.Abs(panel.Left + panel.Width / 2 - (wa.Left + wa.Width / 2)) <= 1;
-            bool shape = panel.Region is { } rg && rg.IsVisible(0, 0) && rg.IsVisible(panel.Width - 1, 0) &&
-                         !rg.IsVisible(0, panel.Height - 1) && !rg.IsVisible(panel.Width - 1, panel.Height - 1);
-            Check("提问框就是展开的刘海：贴着屏幕顶、居中，上边直、下面两个角圆", flush && shape, $"{panel.Bounds}，工作区 {wa}");
+            // 12-18 起和 Mac 一样：屏幕上方正中间，离顶上留一点，四个角都圆
+            bool flush = panel.Top > wa.Top && panel.Top - wa.Top <= 30 && Math.Abs(panel.Left + panel.Width / 2 - (wa.Left + wa.Width / 2)) <= 1;
+            bool shape = panel.Region is { } rg && !rg.IsVisible(0, 0) && !rg.IsVisible(panel.Width - 1, 0) &&
+                         !rg.IsVisible(0, panel.Height - 1) && !rg.IsVisible(panel.Width - 1, panel.Height - 1) && rg.IsVisible(panel.Width / 2, 1);
+            Check("提问框和 Mac 一样：屏幕上方正中间、离顶上一点，四个角都圆", flush && shape, $"{panel.Bounds}，工作区 {wa}");
             panel.AutoCollapse(force: true);
             await Task.Delay(400);   // 往上收回去的动画
             Check("刘海：向导自己在做时收成小刘海", panel.Collapsed && !panel.Visible);
@@ -1751,8 +1733,8 @@ internal static class SelfTest
             Check("命令：太久没跑完就停掉", slow.TimedOut && Environment.TickCount64 - t0 < 6000, $"{(Environment.TickCount64 - t0) / 1000.0:0.0} 秒");
         }
         catch (Exception e) { Check("命令：在后台跑", false, e.Message); }
-        // 9b. 语音提问：Windows 的语音识别能不能用（不开麦克风）
-        Note("语音：" + await Voice.ProbeAsync());
+        // 9b. 语音提问：和输入法同一个本机模型（不开麦克风）
+        Note($"语音：模型 {(Asr.Downloaded ? "有" : "没有")}，识别库 {Asr.LibraryFolder() ?? "找不到"}");
 
         // 9. 和输入法后台程序的连接
         try

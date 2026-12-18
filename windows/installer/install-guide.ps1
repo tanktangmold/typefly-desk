@@ -17,6 +17,12 @@ try {
   }
   Copy-Item (Join-Path $src 'TypeflyGuide.exe') -Destination $dest -Force
   Copy-Item (Join-Path $src 'uninstall-guide.ps1') -Destination $dest -Force
+  # 说话提问用的本机语音识别（和 Typefly 输入法同一个 whisper 模型，模型文件共用 %LOCALAPPDATA%\Typefly\models，不重复下载）
+  foreach ($f in 'typefly_asr.dll','typefly_asr_sse.dll','WHISPER_LICENSE.txt') {
+    $to = Join-Path $dest $f
+    try { Copy-Item (Join-Path $src $f) -Destination $to -Force -ErrorAction Stop }
+    catch { Rename-Item $to ($f + '.' + [guid]::NewGuid().ToString('N') + '.old') -ErrorAction SilentlyContinue; Copy-Item (Join-Path $src $f) -Destination $to -Force }
+  }
   # 浏览器扩展：放在向导旁边一个固定的文件夹里（你在 Edge/Chrome 里「加载解压缩的扩展」选它；装新版时就地更新，浏览器里不用重新加载）
   $ext = Join-Path $dest '浏览器扩展'
   if (Test-Path (Join-Path $src 'extension')) {
@@ -43,13 +49,13 @@ try {
   $sc.WorkingDirectory = $dest
   $sc.Description = 'Typefly Desk'
   $sc.Save()
-  # 现在就在后台跑起来
-  Start-Process $exe -ArgumentList '--background'
+  # 现在就打开：设置窗口停在「开始使用」，告诉你以后怎么叫小飞（装好就看得见，不会找不到）
+  Start-Process $exe -ArgumentList '--welcome'
   Write-Host ''
   Write-Host 'Typefly Desk 装好了。' -ForegroundColor Green
   Write-Host ''
-  Write-Host '双击 Ctrl（或者点右下角的 Typefly Desk 图标），打一句你想做的事，按回车。'
-  Write-Host '提问框下面选做法：指给我看（你自己点）、一起做（能做的它直接做，不一步步问你）、帮我做（先问完要问的，再一口气做完，最后告诉你结果）。发送、付款、删除留给你自己按。提问框打开就在听，直接说；Esc 停。'
+  Write-Host '小飞的设置窗口已经打开。以后叫它：连按两下 Ctrl，或者按 Ctrl+Alt+G，或者在开始菜单里打开 Typefly Desk，或者点右下角的小飞图标。'
+  Write-Host '提问框下面选做法：指给我看（你自己点）、一起做（能做的它直接做，不一步步问你）、帮我做（先问完要问的，再一口气做完，最后告诉你结果）。发送、付款、删除留给你自己按。提问框打开就在听，直接说（用 Typefly 输入法同一个本机语音模型，不弹 Win+H）；Esc 停。'
   Write-Host '还没接 AI 的话，它会带你打开设置：ChatGPT 订阅、Claude 或者别家都行。装了 Typefly AI 键盘的不用再接，直接用键盘里接好的。'
   Write-Host ''
   Write-Host "浏览器扩展在：$ext" -ForegroundColor Cyan

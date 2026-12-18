@@ -90,19 +90,6 @@ internal static class Prefs
         }
     }
 
-    /// 这台电脑上向导自己的语音识别听不出字（有声音、却一个字都识别不出来），Win+H 却能用：以后直接用 Windows 语音输入。
-    /// 测试用的那一份不记（不改你的设置）
-    public static bool VoiceTyping
-    {
-        get => (Registry.CurrentUser.OpenSubKey(Key)?.GetValue("VoiceTyping") as int? ?? 0) != 0;
-        set
-        {
-            if (Log.Folder.Contains(@"\TypeflyTest\", StringComparison.OrdinalIgnoreCase)) return;
-            try { using var k = Registry.CurrentUser.CreateSubKey(Key); k.SetValue("VoiceTyping", value ? 1 : 0, RegistryValueKind.DWord); }
-            catch { }
-        }
-    }
-
     public static readonly string[] AutoWaitNames = { "每步等我确认", "10 秒后自动", "直接做" };
 
     // 测试用的那一份不写注册表（不改你的设置），记在这里

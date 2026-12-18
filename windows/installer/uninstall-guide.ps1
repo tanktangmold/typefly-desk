@@ -6,6 +6,9 @@ Start-Sleep -Milliseconds 800
 Get-Process -Name 'TypeflyGuide' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'TypeflyGuide' -ErrorAction SilentlyContinue
 Remove-Item -Path 'HKCU:\Software\Typefly\Guide' -Recurse -Force -ErrorAction SilentlyContinue
+# 0.9.0：小飞自己的设置（界面语言、语气、接入其他 AI 的开关和令牌）和 mcp.json
+Remove-Item -Path 'HKCU:\Software\Typefly\Desk' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $env:APPDATA 'Typefly Desk') -Recurse -Force -ErrorAction SilentlyContinue
 foreach ($name in 'Typefly Desk.lnk', 'Typefly 屏幕向导.lnk') {
   Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) $name) -Force -ErrorAction SilentlyContinue
 }
