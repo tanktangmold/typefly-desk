@@ -17,6 +17,10 @@ struct TaskHistoryEntry {
     let seconds: Double
     let score: Int
     let reason: String
+    /// 你给它起的名字（空：没起）。说这个名字，小飞就照「要做的事」再做一遍
+    var name = ""
+    /// 列表里大字写的：有名字写名字，没有写要做的事
+    var title: String { name.isEmpty ? goal : name }
 
     var modeName: String {
         switch mode {
@@ -74,7 +78,8 @@ enum TaskHistory {
                 out.append(TaskHistoryEntry(file: file, line: line, time: (o["time"] as? String).flatMap { parse.date(from: $0) }, goal: goal,
                                             mode: o["mode"] as? String ?? "", app: o["app"] as? String ?? "", steps: steps,
                                             changes: o["changes"] as? [String] ?? [], seconds: (o["seconds"] as? NSNumber)?.doubleValue ?? 0,
-                                            score: score, reason: o["reason"] as? String ?? ""))
+                                            score: score, reason: o["reason"] as? String ?? "",
+                                            name: (o["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)))
             }
         }
         return out.sorted { ($0.time ?? .distantPast) > ($1.time ?? .distantPast) }
@@ -96,6 +101,25 @@ enum TaskHistory {
             guideLog.error("task history: could not delete (\((error as NSError).code))")
             return false
         }
+    }
+
+    /// 编辑一条：名字（叫它时说的，可以空）和要做的事（原来的留在 goalBefore 里）。改成了返回 true
+    @discardableResult
+    static func edit(_ e: TaskHistoryEntry, name: String, goal: String) -> Bool {
+        let g = goal.trimmingCharacters(in: .whitespacesAndNewlines), n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !g.isEmpty, let text = try? String(contentsOf: e.file, encoding: .utf8) else { return false }
+        var lines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
+        guard let i = lines.firstIndex(of: e.line), var o = try? JSONSerialization.jsonObject(with: Data(e.line.utf8)) as? [String: Any] else { return false }
+        if o["goalBefore"] == nil && g != e.goal { o["goalBefore"] = o["goal"] }
+        o["goal"] = g
+        if n.isEmpty { o.removeValue(forKey: "name") } else { o["name"] = n }
+        guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes]) else { return false }
+        lines[i] = String(decoding: d, as: UTF8.self)
+        do {
+            try GuideData.write(Data((lines.joined(separator: "\n") + "\n").utf8), to: e.file)
+            guideLog.notice("task history: edited one")
+            return true
+        } catch { return false }
     }
 
     /// 全部删掉（连以前存下的没做成的那几行）
@@ -222,7 +246,7 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
         let q = search.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return entries }
         return entries.filter { e in
-            ([e.goal, e.app, e.modeName] + e.changes + e.steps).contains { $0.lowercased().contains(q) }
+            ([e.name, e.goal, e.app, e.modeName] + e.changes + e.steps).contains { $0.lowercased().contains(q) }
         }
     }
 
@@ -241,7 +265,10 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
             box.orientation = .vertical
             box.alignment = .leading
             box.spacing = 4
-            box.addArrangedSubview(label(e.goal, size: 14, bold: true))
+            box.addArrangedSubview(label(e.title, size: 14, bold: true))
+            if !e.name.isEmpty {
+                box.addArrangedSubview(label(String(localized: "说「\(e.name)」就再做一遍：") + e.goal, size: 12, gray: true))
+            }
             box.addArrangedSubview(label(e.summary, size: 12, gray: true))
             if !e.changes.isEmpty {
                 let lines = e.changes.prefix(6).map { "• " + $0 }.joined(separator: "\n") + (e.changes.count > 6 ? "\n…" : "")
@@ -260,6 +287,7 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
                     self.refresh()
                 })
             }
+            buttons.append(BlockButton(String(localized: "编辑…")) { [weak self] in self?.editTapped(e) })
             buttons.append(BlockButton(String(localized: "删除")) { [weak self] in self?.deleteTapped(e) })
             let row = NSStackView(views: buttons)
             row.spacing = 6
@@ -280,6 +308,38 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
         a.addButton(withTitle: button)
         a.addButton(withTitle: String(localized: "取消"))
         return a.runModal() == .alertFirstButtonReturn
+    }
+
+    private func editTapped(_ e: TaskHistoryEntry) {
+        guard let w = window else { return }
+        let a = NSAlert()
+        a.messageText = String(localized: "编辑这条记录")
+        a.informativeText = String(localized: "起个名字，以后说这个名字，小飞就照「要做的事」再做一遍。")
+        a.addButton(withTitle: String(localized: "存好"))
+        a.addButton(withTitle: String(localized: "取消"))
+        let nameField = NSTextField(), goalField = NSTextField()
+        nameField.stringValue = e.name
+        nameField.placeholderString = String(localized: "比如：查东京机票")
+        goalField.stringValue = e.goal
+        goalField.usesSingleLineMode = false
+        goalField.cell?.wraps = true
+        let grid = NSGridView(views: [[NSTextField(labelWithString: String(localized: "名称")), nameField],
+                                      [NSTextField(labelWithString: String(localized: "要做的事")), goalField]])
+        grid.rowSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        grid.frame = NSRect(x: 0, y: 0, width: 360, height: 92)
+        nameField.widthAnchor.constraint(equalToConstant: 290).isActive = true
+        goalField.widthAnchor.constraint(equalToConstant: 290).isActive = true
+        goalField.heightAnchor.constraint(equalToConstant: 56).isActive = true
+        a.accessoryView = grid
+        a.window.initialFirstResponder = nameField
+        a.beginSheetModal(for: w) { [weak self] resp in
+            guard resp == .alertFirstButtonReturn, let self else { return }
+            TaskHistory.edit(e, name: nameField.stringValue, goal: goalField.stringValue)
+            self.entries = TaskHistory.load()
+            self.refresh()
+        }
     }
 
     private func deleteTapped(_ e: TaskHistoryEntry) {

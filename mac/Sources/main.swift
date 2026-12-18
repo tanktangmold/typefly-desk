@@ -3,6 +3,13 @@ import AVFoundation
 
 // 打开权限时用：系统设置里刚打开「屏幕录制」，正在跑的向导自己还看不出来（要重开才算）。
 // 向导另开一个自己（带 --check-screen）问一下系统：开了就退出 0，没开退出 1。什么窗口都不开
+// 给别的 AI 用：stdio 转给正在跑的 Typefly Desk（Claude Desktop、Claude Code、Gemini CLI 配这个命令）
+if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--mcp" { MCPBridge.run() }
+if CommandLine.arguments.contains("--mcp-selftest") {
+    Task { @MainActor in exit(await MCPSelfTest.run() ? 0 : 1) }
+    RunLoop.main.run()
+}
+
 if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--check-screen" {
     exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
 }
@@ -899,6 +906,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ScreenGuide.shared.installHotKey()
         DeskMenu.shared.install()
         Voices.cleanUpOld()
+        MCPServer.shared.startIfOn()
         // 定时、提醒（「我的技能」里加的）：开机加载起每 30 秒看一次，到时间了摆一张卡片（锁屏、正在做事时等着）
         GuideSchedule.shared.onDue = { item in ScreenGuide.shared.showDue(item) }
         GuideSchedule.shared.canShow = { ScreenGuide.shared.canShowDue }
@@ -921,7 +929,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "typefly-guide" {
-            if url.host == "close" { ScreenGuide.shared.end() } else { ScreenGuide.shared.start() }
+            // typefly-guide://settings 打开设置窗口
+            if url.host == "close" { ScreenGuide.shared.end() } else if url.host == "settings" { DeskSettings.shared.show() } else { ScreenGuide.shared.start() }
         }
     }
 

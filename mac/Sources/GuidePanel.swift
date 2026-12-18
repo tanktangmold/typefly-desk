@@ -178,7 +178,29 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         return s
     }()
     private lazy var messageHeight = messageScroll.heightAnchor.constraint(equalToConstant: 20)
-    private lazy var messageRow = NSStackView(views: [spinner, messageScroll])
+    private lazy var messageRow = NSStackView(views: [spinner, messageScroll, peek])
+    /// 正在做的那个窗口的小图（它不在最前面时，比如后台查机票）：点一下把那个窗口拿到最前面，不用在一堆窗口里找（用户 12-18）
+    private lazy var peek: WindowPeek = {
+        let p = WindowPeek()
+        p.isHidden = true
+        p.onClick = { [weak self] in self?.onPeek?() }
+        return p
+    }()
+    var onPeek: (() -> Void)?
+    /// 字那一块有多宽：右边摆着小图时让出来
+    private var messageTextWidth: CGFloat { inner - 26 - (peek.isHidden ? 0 : WindowPeek.size.width + 8) }
+    private lazy var messageWidth = messageScroll.widthAnchor.constraint(equalToConstant: inner - 26)
+    /// 摆上 / 换掉 / 拿掉小图（image 是 nil：拿掉）
+    func showPeek(_ image: CGImage?, app: String) {
+        let hide = image == nil
+        if let image { peek.set(image, app: app) }
+        guard peek.isHidden != hide else { return }
+        peek.isHidden = hide
+        messageWidth.constant = messageTextWidth
+        if !messageRow.isHidden { fitMessage() }
+    }
+    var peekShownForTest: Bool { !peek.isHidden }
+    func clickPeekForTest() { peek.onClick?() }
     private lazy var expandAllButton: NSButton = {
         let b = NSButton(title: "", target: self, action: #selector(expandAllTapped))
         b.isBordered = false
@@ -543,7 +565,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
             filesRow.widthAnchor.constraint(equalToConstant: inner),
             draftScroll.widthAnchor.constraint(equalToConstant: inner),
             draftHeight,
-            messageScroll.widthAnchor.constraint(equalToConstant: inner - 26),
+            messageWidth,
             messageHeight,
             modeLine.widthAnchor.constraint(equalToConstant: inner),
             hintRow.widthAnchor.constraint(equalToConstant: inner),
@@ -1530,7 +1552,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
 
     /// 量好字有多高：最多占屏幕的 45%，再多就在这一块里滚（滚到最后，看到最新的）
     private func fitMessage() {
-        let w = inner - 26
+        let w = messageTextWidth
         message.preferredMaxLayoutWidth = w
         let need = ceil(message.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 100_000)).height ?? 20)
         let screenHeight = (screenRef ?? NSScreen.main)?.visibleFrame.height ?? 900
@@ -2710,4 +2732,58 @@ final class CardBody: NSView {
         needsDisplay = true
         window?.invalidateShadow()
     }
+}
+
+// MARK: - 正在做的窗口的小图
+
+/// 圆角小图 + 下面一行小字（「在做：Safari · 点一下打开」）；整块能点
+final class WindowPeek: NSView {
+    static let size = NSSize(width: 132, height: 98)
+    var onClick: (() -> Void)?
+    private let imageView = NSImageView()
+    private let caption = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: NSRect(origin: .zero, size: Self.size))
+        translatesAutoresizingMaskIntoConstraints = false
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.wantsLayer = true
+        imageView.layer?.cornerRadius = 6
+        imageView.layer?.masksToBounds = true
+        imageView.layer?.borderWidth = 1
+        imageView.layer?.borderColor = NSColor.separatorColor.cgColor
+        imageView.layer?.backgroundColor = GuideTheme.track.cgColor
+        caption.font = .systemFont(ofSize: 11)
+        caption.textColor = .secondaryLabelColor
+        caption.alignment = .center
+        caption.lineBreakMode = .byTruncatingMiddle
+        for v in [imageView, caption] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: Self.size.width),
+            heightAnchor.constraint(equalToConstant: Self.size.height),
+            imageView.topAnchor.constraint(equalTo: topAnchor),
+            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            imageView.heightAnchor.constraint(equalToConstant: 80),
+            caption.topAnchor.constraint(equalTo: imageView.bottomAnchor, constant: 3),
+            caption.leadingAnchor.constraint(equalTo: leadingAnchor),
+            caption.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        setAccessibilityRole(.button)
+        toolTip = String(localized: "小飞正在这个窗口里做事。点一下把它拿到最前面。")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func set(_ image: CGImage, app: String) {
+        imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        caption.stringValue = String(localized: "在做：\(app) · 点开")
+        setAccessibilityLabel(caption.stringValue)
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
 }

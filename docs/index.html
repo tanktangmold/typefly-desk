@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Typefly Desk — say it once, it does it on your computer</title>
+<meta name="description" content="Open-source desktop helper for macOS and Windows. Talk to it in your own language; it finds the button and clicks, types and scrolls for you. Also lets Claude, ChatGPT and Gemini work your Mac without screenshots (MCP).">
+<meta property="og:title" content="Typefly Desk">
+<meta property="og:description" content="Say it once. Typefly does it on your computer. Open source, macOS and Windows.">
+<meta property="og:image" content="icon.png">
+<link rel="icon" href="icon.png">
+<style>
+:root{--a:#575cf0;--b:#14b8c7;--text:#1d1d1f;--sub:#5f6368;--bg:#fff;--card:#f5f5f7;--line:#e5e5ea}
+@media (prefers-color-scheme:dark){:root{--text:#f5f5f7;--sub:#a1a1a6;--bg:#000;--card:#161618;--line:#2c2c2e}}
+*{box-sizing:border-box}
+body{margin:0;font:17px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans","Noto Sans",sans-serif;color:var(--text);background:var(--bg)}
+a{color:var(--a)}
+.wrap{max-width:980px;margin:0 auto;padding:0 24px}
+nav{display:flex;align-items:center;justify-content:space-between;padding:18px 0}
+nav .brand{display:flex;align-items:center;gap:10px;font-weight:600;color:var(--text);text-decoration:none}
+nav .brand img{width:32px;height:32px}
+.langs button{border:0;background:none;color:var(--sub);font:inherit;font-size:14px;cursor:pointer;padding:4px 6px}
+.langs button.on{color:var(--text);font-weight:600}
+.hero{text-align:center;padding:56px 0 40px}
+.hero img{width:132px;height:132px}
+h1{font-size:clamp(34px,6vw,56px);line-height:1.1;margin:18px 0 14px;letter-spacing:-.02em}
+.grad{background:linear-gradient(90deg,var(--a),var(--b));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{font-size:clamp(18px,2.4vw,22px);color:var(--sub);max-width:720px;margin:0 auto}
+.cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:30px 0 8px}
+.btn{display:inline-block;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:600}
+.btn.p{background:linear-gradient(90deg,var(--a),var(--b));color:#fff}
+.btn.s{background:var(--card);color:var(--text)}
+.small{font-size:14px;color:var(--sub)}
+.quote{max-width:640px;margin:36px auto 0;background:var(--card);border-radius:18px;padding:20px 24px;text-align:left}
+.quote b{display:block;margin-bottom:6px}
+section{padding:48px 0;border-top:1px solid var(--line)}
+h2{font-size:30px;margin:0 0 22px;letter-spacing:-.01em}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.card{background:var(--card);border-radius:18px;padding:20px 22px}
+.card h3{margin:0 0 6px;font-size:18px}
+.card p{margin:0;color:var(--sub);font-size:15.5px}
+pre{background:var(--card);border-radius:12px;padding:14px 16px;overflow:auto;font-size:14px}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+table{border-collapse:collapse;width:100%;font-size:15.5px}
+td,th{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;vertical-align:top}
+footer{padding:40px 0 60px;color:var(--sub);font-size:14px;border-top:1px solid var(--line)}
+[data-l]{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <a class="brand" href="#"><img src="icon.png" alt="">Typefly Desk</a>
+  <div class="langs"><button data-set="en">English</button><button data-set="zh">中文</button><button data-set="ja">日本語</button></div>
+</nav>
+
+<div class="hero">
+  <img src="icon.png" alt="Typefly Desk icon">
+  <h1 data-l="en">Say it once.<br><span class="grad">It does it on your computer.</span></h1>
+  <h1 data-l="zh">说一句，<br><span class="grad">它在电脑上替你做完。</span></h1>
+  <h1 data-l="ja">ひとこと言えば、<br><span class="grad">パソコンで代わりにやってくれる。</span></h1>
+  <p class="lead" data-l="en">Can't find the setting? Can't read the app's language? Tired of the same clicks every week? Typefly Desk looks at your screen, finds the right button, and clicks, types and scrolls for you. Open source, for macOS and Windows.</p>
+  <p class="lead" data-l="zh">找不到设置在哪？软件是看不懂的外文？每周都重复一样的点击？小飞看懂你的屏幕，找到该点的按钮，替你点按、打字、翻页。开源免费，Mac 和 Windows 都有。</p>
+  <p class="lead" data-l="ja">設定が見つからない？アプリの言語が読めない？毎週おなじクリックの繰り返し？小飛は画面を読み取り、押すべきボタンを見つけて、クリック・入力・スクロールを代わりにします。オープンソース、Mac と Windows 対応。</p>
+  <div class="cta">
+    <a class="btn p" href="https://github.com/tanktangmold/typefly-desk/releases/latest"><span data-l="en">Download</span><span data-l="zh">下载</span><span data-l="ja">ダウンロード</span></a>
+    <a class="btn s" href="https://github.com/tanktangmold/typefly-desk"><span data-l="en">Source on GitHub</span><span data-l="zh">GitHub 源码</span><span data-l="ja">GitHub のソース</span></a>
+  </div>
+  <p class="small" data-l="en">macOS 26.4+ on Apple silicon · Windows 11 x64 · Free and open source (MIT)</p>
+  <p class="small" data-l="zh">macOS 26.4 以上（Apple 芯片）· Windows 11 x64 · 免费开源（MIT）</p>
+  <p class="small" data-l="ja">macOS 26.4 以降（Apple シリコン）· Windows 11 x64 · 無料・オープンソース（MIT）</p>
+  <p class="small" data-l="en">An open-source alternative to Skydive · More accurate than Freefall in our test: same AI model, 7/9 tasks done vs 4/9 (<a href="https://github.com/tanktangmold/typefly-desk/blob/main/BENCHMARK.md">benchmark</a>)</p>
+  <p class="small" data-l="zh">Skydive 的开源平替 · 实测比 Freefall 更准：同一个 AI 模型，9 次任务做成 7 次，Freefall 4 次（<a href="https://github.com/tanktangmold/typefly-desk/blob/main/BENCHMARK.zh.md">测试报告</a>）</p>
+  <p class="small" data-l="ja">Skydive のオープンソース代替 · 同じ AI モデルでの実測で Freefall より正確：9 回中 7 回成功、Freefall は 4 回（<a href="https://github.com/tanktangmold/typefly-desk/blob/main/BENCHMARK.md">テスト結果</a>）</p>
+  <div class="quote">
+    <div data-l="en"><b>“Hey Typefly, turn the volume down a little.”</b>It opens Control Center, moves the slider, and tells you the new level. Your mouse stays where it was.</div>
+    <div data-l="zh"><b>「呼叫小飞，把音量调小一点。」</b>它打开控制中心，拖动音量条，再告诉你现在是多少。你的鼠标一动不动。</div>
+    <div data-l="ja"><b>「ヘイ タイプフライ、音量を少し下げて」</b>コントロールセンターを開いてスライダーを動かし、新しい音量を教えてくれます。マウスはそのまま。</div>
+  </div>
+</div>
+
+<section>
+  <h2 data-l="en">What it does</h2><h2 data-l="zh">它能做什么</h2><h2 data-l="ja">できること</h2>
+  <div class="grid">
+    <div class="card"><h3 data-l="en">Talk, don't click</h3><h3 data-l="zh">用说的，不用点</h3><h3 data-l="ja">話すだけ</h3>
+      <p data-l="en">Say “Hey Typefly” and the task in one breath. No key, no Return. Interrupt any time: “stop”, “no, the other one”.</p>
+      <p data-l="zh">说「呼叫小飞」，接着说要做的事，不用按键、不用回车。随时可以插话：「停」「不是这个，是另一个」。</p>
+      <p data-l="ja">「ヘイ タイプフライ」に続けて用件を言うだけ。キーも Return も不要。「止めて」「そっちじゃない」といつでも割り込めます。</p></div>
+    <div class="card"><h3 data-l="en">Any app, in your language</h3><h3 data-l="zh">外文软件，用母语用</h3><h3 data-l="ja">外国語のアプリも母語で</h3>
+      <p data-l="en">Ask in your own language even when the app or website is in one you can't read. 12 interface languages.</p>
+      <p data-l="zh">软件、网站是看不懂的外文也没关系，用母语说就行。界面有 12 种语言。</p>
+      <p data-l="ja">アプリやサイトが読めない言語でも、自分の言葉で頼めます。画面表示は 12 言語。</p></div>
+    <div class="card"><h3 data-l="en">Works in the background</h3><h3 data-l="zh">在后台做</h3><h3 data-l="ja">バックグラウンドで作業</h3>
+      <p data-l="en">It presses buttons through macOS Accessibility, so you keep your mouse and keep working. A small picture of the window it's working in sits in its panel: click it to jump there.</p>
+      <p data-l="zh">它通过系统的辅助功能直接按按钮，不抢你的鼠标，你照样做自己的事。面板里有一张它正在做的窗口小图，点一下就跳过去看。</p>
+      <p data-l="ja">macOS のアクセシビリティでボタンを押すので、マウスは取られず作業を続けられます。パネルに作業中のウィンドウの小さな画像があり、クリックでそこへ移動できます。</p></div>
+    <div class="card"><h3 data-l="en">Skills and history</h3><h3 data-l="zh">技能和历史记录</h3><h3 data-l="ja">スキルと履歴</h3>
+      <p data-l="en">Do something once and save it as a skill, or give any past task a name. Next time just say the name. Schedule skills to run on their own.</p>
+      <p data-l="zh">做过一次就存成技能，或者给历史记录里的任务起个名字，下次说名字就行。技能还能设成定时任务自己跑。</p>
+      <p data-l="ja">一度やったことをスキルとして保存したり、履歴の作業に名前を付けたり。次からは名前を言うだけ。スキルは定期実行もできます。</p></div>
+    <div class="card"><h3 data-l="en">Your voice, your tone</h3><h3 data-l="zh">回答的语气由你定</h3><h3 data-l="ja">返事の口調を選べる</h3>
+      <p data-l="en">It answers out loud with the voices built into your Mac, in the tone you pick: plain, polite, warm, brief, formal or playful.</p>
+      <p data-l="zh">用 Mac 自带的声音开口回答，语气你来选：通顺、礼貌、亲切、高情商、简洁、正式、幽默。</p>
+      <p data-l="ja">Mac 内蔵の声で答えます。口調は自然・丁寧・親しみ・気配り・簡潔・フォーマル・ユーモアから選べます。</p></div>
+    <div class="card"><h3 data-l="en">You stay in charge</h3><h3 data-l="zh">要紧的事你来定</h3><h3 data-l="ja">大事なことはあなたが決める</h3>
+      <p data-l="en">Payments, passwords and one-time codes are always left to you. Press Esc at any moment to stop.</p>
+      <p data-l="zh">付款、密码、验证码一律留给你自己。随时按 Esc 停下。</p>
+      <p data-l="ja">支払い・パスワード・確認コードは必ずあなたに任せます。Esc でいつでも止められます。</p></div>
+  </div>
+</section>
+
+<section>
+  <h2 data-l="en">Give Claude, ChatGPT and Gemini hands — without screenshots</h2>
+  <h2 data-l="zh">让 Claude、ChatGPT、Gemini 直接操作你的 Mac，不用截图</h2>
+  <h2 data-l="ja">Claude・ChatGPT・Gemini に Mac を操作させる（スクリーンショット不要）</h2>
+  <p data-l="en">Typefly Desk is also an MCP server. Screenshot-based computer use sends picture after picture and guesses pixel coordinates. Through Typefly, a desktop AI reads a numbered list of the window's buttons, fields and switches as text (a window reads in about 0.05–0.6 s), answers with a number, and the control is pressed directly — in the background. Turn it on in Settings › Connect other AI.</p>
+  <p data-l="zh">小飞同时也是一个 MCP 服务。截图式的电脑控制要一张张发截图、再猜像素坐标；接上小飞，桌面 AI 读到的是窗口里按钮、输入框、开关的编号清单（纯文字，读一个窗口约 0.05–0.6 秒），回一个编号，小飞直接按那个控件，在后台完成。在「设置 › 接入其他 AI」里打开。</p>
+  <p data-l="ja">Typefly Desk は MCP サーバーでもあります。スクリーンショット方式の操作は画像を何枚も送ってピクセル座標を推測します。Typefly を通すと、デスクトップ AI はウィンドウ内のボタン・入力欄・スイッチの番号付きリスト（テキスト、1 ウィンドウ約 0.05〜0.6 秒）を読み、番号で答えるだけ。操作はバックグラウンドで直接行われます。「設定 › ほかの AI と接続」でオンにします。</p>
+<pre><code># Claude Code
+claude mcp add typefly-desk -- "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp
+
+# Claude Desktop / Gemini CLI (mcpServers)
+{"mcpServers": {"typefly-desk": {"command": "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide", "args": ["--mcp"]}}}</code></pre>
+  <p class="small" data-l="en">Tools: list_windows, read_window, click, set_text, choose, toggle, press_key, type_text, scroll, open, menu, screenshot. Local only (127.0.0.1, token). Payment, delete and send buttons and password fields are refused.</p>
+  <p class="small" data-l="zh">工具：list_windows、read_window、click、set_text、choose、toggle、press_key、type_text、scroll、open、menu、screenshot。只在本机开放（127.0.0.1，要令牌）。付款、删除、发送按钮和密码框一律不替它按、不填。</p>
+  <p class="small" data-l="ja">ツール：list_windows、read_window、click、set_text、choose、toggle、press_key、type_text、scroll、open、menu、screenshot。ローカルのみ（127.0.0.1、トークン必須）。支払い・削除・送信ボタンとパスワード欄は拒否します。</p>
+</section>
+
+<section>
+  <h2 data-l="en">Privacy</h2><h2 data-l="zh">隐私</h2><h2 data-l="ja">プライバシー</h2>
+  <table>
+    <tr><td data-l="en">You choose the AI: your ChatGPT plan, a Claude API key, or any OpenAI-compatible service.</td><td data-l="zh">AI 由你选：你的 ChatGPT 订阅、Claude API Key，或任何兼容 OpenAI 的服务。</td><td data-l="ja">AI はあなたが選びます：ChatGPT のプラン、Claude の API キー、OpenAI 互換サービス。</td></tr>
+    <tr><td data-l="en">Screens and requests go straight from your computer to that AI. No server of ours in between.</td><td data-l="zh">截图和你的话从你的电脑直接发给那个 AI，中间没有我们的服务器。</td><td data-l="ja">画面と依頼はパソコンから AI に直接送られます。私たちのサーバーは通りません。</td></tr>
+    <tr><td data-l="en">Speech is recognized on your Mac. The wake word is off until you turn it on.</td><td data-l="zh">语音在你的 Mac 上转成文字。唤醒词默认关着，你打开才听。</td><td data-l="ja">音声は Mac 上で文字にします。ウェイクワードはオンにするまで無効です。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2 data-l="en">Type in your language, send in theirs</h2><h2 data-l="zh">还要用母语聊天？</h2><h2 data-l="ja">母語で入力して、相手の言語で送る</h2>
+  <p data-l="en">From the same maker: <a href="https://apps.apple.com/app/id6838579900?platform=iphone&amp;ct=desk-site">Typefly AI Keyboard for iPhone</a> — type in your own language and send it in theirs.</p>
+  <p data-l="zh">同一个作者的 <a href="https://apps.apple.com/app/id6838579900?platform=iphone&amp;ct=desk-site">Typefly AI 输入法（iPhone）</a>：用母语打字，一键译成对方的语言。</p>
+  <p data-l="ja">同じ作者の <a href="https://apps.apple.com/app/id6838579900?platform=iphone&amp;ct=desk-site">Typefly AI キーボード（iPhone）</a>：母語で入力して、相手の言語で送れます。</p>
+</section>
+
+<footer>
+  <span data-l="en">Typefly Desk is early software: it can misread a screen. Watch it on anything important.</span>
+  <span data-l="zh">Typefly Desk 还在早期，有时会看错屏幕。重要的事请在旁边看着。</span>
+  <span data-l="ja">Typefly Desk は初期段階のソフトです。画面を読み違えることがあります。大事な作業は見守ってください。</span>
+  · <a href="https://github.com/tanktangmold/typefly-desk">GitHub</a> · MIT License
+</footer>
+</div>
+<script>
+const langs=["en","zh","ja"];
+function set(l){document.documentElement.lang=l==="zh"?"zh-Hans":l;document.querySelectorAll("[data-l]").forEach(e=>e.style.display=e.dataset.l===l?"revert":"none");document.querySelectorAll("[data-set]").forEach(b=>b.classList.toggle("on",b.dataset.set===l));try{localStorage.lang=l}catch(e){}}
+document.querySelectorAll("[data-set]").forEach(b=>b.onclick=()=>set(b.dataset.set));
+let pick=(()=>{try{return localStorage.lang}catch(e){}})();
+if(!langs.includes(pick)){const n=(navigator.language||"en").toLowerCase();pick=n.startsWith("zh")?"zh":n.startsWith("ja")?"ja":"en"}
+set(pick);
+</script>
+</body>
+</html>

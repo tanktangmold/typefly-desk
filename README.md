@@ -1,5 +1,9 @@
 # Typefly Desk
 
+**An open-source alternative to Skydive.** More accurate than Freefall in our test: with the same AI model, 7 of 9 desktop tasks done vs 4 of 9 ([benchmark](BENCHMARK.md)).
+
+**Website: https://tanktangmold.github.io/typefly-desk/**
+
 **Don't know where to click? Can't read the app's language? Tired of doing the same clicks? Say it once. Typefly does it on your computer.**
 
 [中文说明](README.zh.md)
@@ -29,6 +33,19 @@ Typefly Desk is an open-source helper for macOS and Windows. You talk to it, it 
 
 Press Esc at any time to stop.
 
+## Give other AI hands (MCP)
+
+Screenshot-based "computer use" sends picture after picture and guesses pixel coordinates. Typefly Desk is also an MCP server: a desktop AI calls `read_window` and gets a numbered text list of the window's buttons, fields and switches (about 0.05–0.6 s per window), then acts by number with `click`, `set_text`, `choose`, `toggle`, `press_key`, `type_text`, `scroll`, `open` or `menu`. It works with the window in the background and returns the new list after each action. `screenshot` is there for canvases and games.
+
+Turn it on in **Settings › Connect other AI**, then:
+
+```sh
+# Claude Code
+claude mcp add typefly-desk -- "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp
+```
+
+Claude Desktop and Gemini CLI: add `{"mcpServers": {"typefly-desk": {"command": "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide", "args": ["--mcp"]}}}`. The `--mcp` command only relays to the running Typefly Desk, so macOS permissions stay with Typefly Desk. Clients that take a URL use `http://127.0.0.1:47821/mcp` with the token shown in Settings. It listens on 127.0.0.1 only, refuses requests from web pages, and still never presses payment, delete or send buttons or fills password fields.
+
 ## Privacy
 
 - You choose the AI: your ChatGPT plan (official sign-in), a Claude API key, or any OpenAI-compatible service. To act on your screen the model must be able to read images.
@@ -40,7 +57,8 @@ Press Esc at any time to stop.
 
 | | macOS | Windows |
 |---|---|---|
-| Version | 0.16.0 | 0.8.0 |
+| Version | 0.17.0 | 0.8.0 |
+| Lets Claude / ChatGPT / Gemini work the computer (MCP) | ✓ | not yet |
 | Do it for me / show me where / skills / history | ✓ | ✓ |
 | Hands-free conversation, wake word, spoken answers, drawing on the screen | ✓ | not yet |
 | Interface language | 12 languages (English, Simplified and Traditional Chinese, Japanese, Korean, Vietnamese, Thai, Spanish, French, German, Russian, Portuguese); follows your Mac | Chinese |

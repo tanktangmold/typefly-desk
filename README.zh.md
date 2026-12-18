@@ -1,5 +1,9 @@
 # Typefly Desk · 会动手的桌面助手小飞
 
+**Skydive 的开源平替。** 实测比 Freefall 更准：同一个 AI 模型，9 次桌面任务做成 7 次，Freefall 4 次（[测试报告](BENCHMARK.zh.md)）。
+
+**网站：https://tanktangmold.github.io/typefly-desk/**
+
 **找不到在哪点？看不懂外文界面？不想一步一步点？说一句，小飞替你在电脑上做完。**
 
 [English](README.md)
@@ -29,6 +33,19 @@ Typefly Desk 是一个开源的桌面助手，支持 Mac 和 Windows。你说一
 
 随时按 Esc 就停。
 
+## 让别的 AI 动手（MCP）
+
+截图式的电脑控制要一张张发截图、再猜像素坐标。Typefly Desk 同时是一个 MCP 服务：桌面 AI 调 `read_window`，拿到窗口里按钮、输入框、开关的编号清单（纯文字，读一个窗口约 0.05–0.6 秒），再用 `click`、`set_text`、`choose`、`toggle`、`press_key`、`type_text`、`scroll`、`open`、`menu` 按编号动手。窗口在后面也能做，每做一步把新的清单带回去。画布、游戏这类读不到控件的，用 `screenshot`。
+
+在 **设置 › 接入其他 AI** 里打开，然后：
+
+```sh
+# Claude Code
+claude mcp add typefly-desk -- "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide" --mcp
+```
+
+Claude Desktop、Gemini CLI：加上 `{"mcpServers": {"typefly-desk": {"command": "/Applications/Typefly Desk.app/Contents/MacOS/TypeflyGuide", "args": ["--mcp"]}}}`。`--mcp` 只是把请求转给正在运行的 Typefly Desk，系统权限还是算在 Typefly Desk 头上。只支持网址的，用 `http://127.0.0.1:47821/mcp` 加设置里显示的令牌。只在 127.0.0.1 上开放，网页发来的请求一律拒绝；付款、删除、发送按钮和密码框照样不替它按、不填。
+
 ## 隐私
 
 - AI 由你选：ChatGPT 订阅（官方登录）、Claude 的 API Key，或者别家 OpenAI 兼容的接口。要能看图的模型才能替你操作。
@@ -40,7 +57,8 @@ Typefly Desk 是一个开源的桌面助手，支持 Mac 和 Windows。你说一
 
 | | Mac | Windows |
 |---|---|---|
-| 版本 | 0.16.0 | 0.8.0 |
+| 版本 | 0.17.0 | 0.8.0 |
+| 让 Claude / ChatGPT / Gemini 操作电脑（MCP） | ✓ | 还没有 |
 | 替你做、指给你看、技能、历史记录 | ✓ | ✓ |
 | 直接对话、「呼叫小飞」、开口回答、在屏幕上画 | ✓ | 还没有 |
 | 界面语言 | 12 种（简体中文、繁体中文、英、日、韩、越、泰、西、法、德、俄、葡），跟着系统语言 | 中文 |

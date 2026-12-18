@@ -39,7 +39,7 @@ import SwiftUI
         if DeskModel.shared.stepsLeft > 0 { add(String(localized: "开始使用…"), #selector(gettingStarted)) }
         add(String(localized: "设置…"), #selector(settings), key: ",")
         menu.addItem(.separator())
-        add(String(localized: "iPhone 上的 Typefly AI 键盘…"), #selector(keyboard))
+        add(String(localized: "iPhone 上的 Typefly AI 输入法…"), #selector(keyboard))
         menu.addItem(.separator())
         add(String(localized: "退出 Typefly Desk"), #selector(quit), key: "q")
     }
@@ -52,11 +52,18 @@ import SwiftUI
     @objc private func quit() { NSApp.terminate(nil) }
 }
 
-/// Typefly AI 键盘（iPhone）：只是入口，不弹窗、不提醒，你自己点才打开
+/// Typefly AI 输入法（iPhone）：只是入口，不弹窗、不提醒，你自己点才打开
 enum KeyboardApp {
     /// ct=desk：App Store Connect 里能看到有多少人是从这里过去的
     static let url = URL(string: "https://apps.apple.com/app/apple-store/id6838579900?pt=129798777&ct=desk&mt=8")!
-    static func open() { NSWorkspace.shared.open(url) }
+    /// 在 Mac 上点：用浏览器开 iPhone 那一页。直接 open(url) 会进 Mac 的 App Store，把它当成「为 iPad 设计」的 App 显示 iPad 截图
+    static let webURL = URL(string: "https://apps.apple.com/app/id6838579900?platform=iphone&pt=129798777&ct=desk&mt=8")!
+    static func open() {
+        let probe = URL(string: "https://example.com")!
+        if let browser = NSWorkspace.shared.urlForApplication(toOpen: probe), !browser.path.contains("App Store") {
+            NSWorkspace.shared.open([webURL], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration())
+        } else { NSWorkspace.shared.open(webURL) }
+    }
     static let qr: NSImage = {
         let f = CIFilter.qrCodeGenerator()
         f.message = Data(url.absoluteString.utf8)
@@ -115,6 +122,22 @@ enum KeyboardApp {
     /// 声音变了（选了、下载了新的）：菜单重画
     @Published var voices = 0
     @Published var page = DeskPage.start
+    @Published var replyStyle = ReplyStyle.current { didSet { ReplyStyle.current = replyStyle } }
+    @Published var mcpOn = MCPServer.on { didSet { if mcpOn != MCPServer.on { MCPServer.on = mcpOn }; mcpRefresh() } }
+    @Published var mcpURL = ""
+    @Published var mcpToken = ""
+    @Published var mcpLast = ""
+    var mcpCommand: String { Bundle.main.executablePath ?? "TypeflyGuide" }
+    var mcpJSON: String { "{\"mcpServers\": {\"typefly-desk\": {\"command\": \"\(mcpCommand)\", \"args\": [\"--mcp\"]}}}" }
+    func mcpRefresh() {
+        mcpURL = MCPServer.shared.port == 0 ? "" : MCPServer.shared.url
+        mcpToken = MCPServer.shared.token
+        mcpLast = MCPServer.shared.lastUse.map { d in
+            let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMMd HH:mm:ss")
+            return f.string(from: d) + " · " + String(localized: "共 \(MCPServer.shared.calls) 次")
+        } ?? ""
+    }
+    func resetMCPToken() { MCPServer.shared.resetToken(); mcpRefresh() }
     @Published var aiReady = DeskAI.ready
     @Published var screenOK = SetupGuide.Item.screen.granted
     @Published var axOK = SetupGuide.Item.accessibility.granted
@@ -136,6 +159,7 @@ enum KeyboardApp {
         axOK = SetupGuide.Item.accessibility.granted
         micOK = SetupGuide.Item.microphone.granted
         triedIt = UserDefaults.standard.bool(forKey: "desk.triedIt")
+        mcpRefresh()
     }
     func openPermission(_ item: SetupGuide.Item) {
         switch item {
@@ -275,8 +299,9 @@ struct DeskSettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(DeskPage.allCases, selection: $m.page) { p in
-                Label(p.title, systemImage: p.symbol).tag(p)
+                Label(p.title, systemImage: p.symbol)
                     .badge(p == .start && m.stepsLeft > 0 ? Text(verbatim: "\(m.stepsLeft)") : nil)
+                    .tag(p)   // tag 要放最后：放在 badge 前面会被盖掉，点了不换页
             }
             .navigationSplitViewColumnWidth(215)
         } detail: {
@@ -287,6 +312,7 @@ struct DeskSettingsView: View {
                 case .permissions: permissionsPage
                 case .keys: keysPage
                 case .voice: voicePage
+                case .agents: agentsPage
                 case .general: generalPage
                 case .phone: phonePage
                 }
@@ -411,6 +437,47 @@ struct DeskSettingsView: View {
         }
         .formStyle(.grouped)
     }
+    // MARK: 接入其他 AI（MCP）
+
+    private var agentsPage: some View {
+        Form {
+            Section {
+                Toggle(isOn: $m.mcpOn) {
+                    Text("让其他 AI 用小飞操作这台 Mac")
+                    Text("Claude、ChatGPT、Gemini 这类桌面 AI 接上以后，用小飞读按钮、点按、填字，不用一张张截图，快很多。只在这台 Mac 上开放，要带令牌。")
+                }
+            } footer: {
+                Text("付款、删除、发送这类按钮和密码框，小飞照样不替它们按、不填。").foregroundStyle(.secondary)
+            }
+            if m.mcpOn {
+                Section {
+                    LabeledContent("Claude Code") { copy("claude mcp add typefly-desk -- \"\(m.mcpCommand)\" --mcp") }
+                    LabeledContent("Claude Desktop、Gemini CLI") { copy(m.mcpJSON) }
+                    LabeledContent("接口地址（HTTP）") { copy(m.mcpURL) }
+                    LabeledContent("令牌") {
+                        HStack {
+                            copy(m.mcpToken, secret: true)
+                            Button("换一个") { m.resetMCPToken() }
+                        }
+                    }
+                } header: { Text("怎么接") } footer: {
+                    Text("用命令接的（Claude Code、Claude Desktop、Gemini CLI）不用填令牌。只支持网址的，填接口地址，再加一个请求头 Authorization: Bearer 令牌。").foregroundStyle(.secondary)
+                }
+                if !m.mcpLast.isEmpty {
+                    Section { LabeledContent("最近一次") { Text(verbatim: m.mcpLast) } }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+    private func copy(_ s: String, secret: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            Text(verbatim: secret ? String(s.prefix(6)) + "••••" : s).font(.system(.caption, design: .monospaced)).lineLimit(3).textSelection(.enabled)
+                .frame(maxWidth: 330, alignment: .trailing)
+            Button("拷贝") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s, forType: .string) }
+        }
+    }
+
     private var generalPage: some View {
         Form {
             Section {
@@ -424,6 +491,12 @@ struct DeskSettingsView: View {
         Form {
             Section {
                 Toggle("开口回答", isOn: $m.speaks)
+                Picker(selection: $m.replyStyle) {
+                    ForEach(ReplyStyle.allCases) { Text($0.name).tag($0) }
+                } label: {
+                    Text("回答的语气")
+                    Text(verbatim: "「" + m.replyStyle.example + "」")
+                }
                 ForEach(Voices.languages, id: \.self) { language in
                     Picker(selection: Binding(get: { Voices.chosen(language: language)?.id ?? "" }, set: { m.pick(voice: $0, language: language) })) {
                         Text(m.defaultTitle(language)).tag("")
@@ -456,13 +529,13 @@ struct DeskSettingsView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .accessibilityLabel("App Store 二维码")
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Typefly AI 键盘").font(.headline)
+                        Text("Typefly AI 输入法").font(.headline)
                         Text("在 iPhone 上用母语打字，发出去就是对方的语言。用 iPhone 相机扫一下。")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         Button("在 App Store 打开") { KeyboardApp.open() }.padding(.top, 4)
                     }
                 }
-            } header: { Text("手机上也能用") }
+            }
         }
         .formStyle(.grouped)
     }
@@ -470,7 +543,7 @@ struct DeskSettingsView: View {
     @ViewBuilder private var service: some View {
         switch m.service {
         case .keyboard:
-            Text("不用再登录一次。要换 AI 服务，在 Typefly AI 键盘的设置里换。").foregroundStyle(.secondary)
+            Text("不用再登录一次。要换 AI 服务，在 Typefly AI 输入法的设置里换。").foregroundStyle(.secondary)
         case .chatgpt:
             LabeledContent("ChatGPT 账号") {
                 if m.working { ProgressView().controlSize(.small); Button("取消") { m.cancel() } }
@@ -509,7 +582,7 @@ struct DeskSettingsView: View {
 
 /// 设置窗口左边一栏
 enum DeskPage: String, CaseIterable, Identifiable {
-    case start, ai, permissions, keys, voice, general, phone
+    case start, ai, permissions, keys, voice, agents, general, phone
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -518,8 +591,9 @@ enum DeskPage: String, CaseIterable, Identifiable {
         case .permissions: return String(localized: "权限")
         case .keys: return String(localized: "快捷键")
         case .voice: return String(localized: "声音")
+        case .agents: return String(localized: "接入其他 AI")
         case .general: return String(localized: "通用")
-        case .phone: return String(localized: "手机上也能用")
+        case .phone: return String(localized: "推荐用 Typefly AI 输入法")
         }
     }
     var symbol: String {
@@ -529,6 +603,7 @@ enum DeskPage: String, CaseIterable, Identifiable {
         case .permissions: return "lock.shield"
         case .keys: return "keyboard"
         case .voice: return "speaker.wave.2"
+        case .agents: return "point.3.connected.trianglepath.dotted"
         case .general: return "gearshape"
         case .phone: return "iphone"
         }

@@ -239,6 +239,12 @@ final class GuideRecipe {
 
     static let jsonName = "做法.json", readmeName = "说明.md", runsName = "运行记录.md", outputsName = "成果"
 
+    /// 你说的话是在叫哪个技能（按名字）：整句就是名字，或者名字前后只多了「帮我」「用技能」「跑一下」这类几个字；
+    /// 说了「用技能 / 运行技能」时名字在哪都算。名字最长的先比（「下载账单」和「下载账单 PDF」都在时认长的）
+    static func matching(_ said: String, among all: [GuideRecipe]) -> GuideRecipe? {
+        NameMatch.pick(said, names: all.map(\.name)).map { all[$0] }
+    }
+
     var folder: URL { GuideFolders.recipes.appendingPathComponent(GuideFolders.safeName(name)) }
     var outputRoot: URL { folder.appendingPathComponent(Self.outputsName) }
 
@@ -638,6 +644,33 @@ extension AX {
                 }
             }
             queue += children(e)
+        }
+        return nil
+    }
+}
+
+
+/// 你说的话是在叫哪个名字（技能名、历史记录起的名字）
+enum NameMatch {
+    /// 整句就是名字，或者名字前后只多了「帮我」「用技能」「跑一下」这类几个字；说了「用技能 / 运行技能」时名字在哪都算。名字最长的先比
+    static func pick(_ said: String, names: [String]) -> Int? {
+        func norm(_ s: String) -> String {
+            s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+        }
+        let q = norm(said)
+        guard !q.isEmpty else { return nil }
+        let explicit = said.range(of: "(用|运行|跑|执行)(一下)?(这个)?技能|run (the )?skill|use (the )?skill|スキル", options: [.regularExpression, .caseInsensitive]) != nil
+        for k in names.indices.sorted(by: { names[$0].count > names[$1].count }) {
+            let n = norm(names[k])
+            guard n.count >= 2, q.contains(n) else { continue }
+            if q == n || explicit { return k }
+            // 名字以外剩下的：只能是叫它做的那几个字
+            var rest = q.replacingOccurrences(of: n, with: "")
+            for w in ["帮我", "请", "麻烦", "你", "给我", "再", "跑一下", "跑一遍", "运行", "执行", "做一下", "做一遍", "来一下", "一下", "吧", "啊", "呀", "现在",
+                      "please", "run", "do", "now", "again", "お願い", "して", "してください"] {
+                rest = rest.replacingOccurrences(of: w, with: "")
+            }
+            if rest.isEmpty { return k }
         }
         return nil
     }

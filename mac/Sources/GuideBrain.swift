@@ -341,7 +341,7 @@ enum GuideBrain {
             }
             out.append(line)
         }
-        return out.joined(separator: "\n")
+        return out.joined(separator: "\n") + ReplyStyle.current.rule
     }
 
     /// 开发用（--live-test … --fake-scroll down,up）：不问 AI，每次都回一步滚动（轮流用这几个方向），圈在截图正中间。
@@ -934,9 +934,9 @@ enum HostAI {
         var errorDescription: String? {
             switch self {
             case .noHost: return String(localized: "还没接上 AI 服务：菜单栏小飞图标 › 设置…")
-            case .hostTooOld: return String(localized: "Typefly AI 键盘的版本太旧：更新它，或者在菜单栏小飞图标 › 设置… 里自己接一个 AI 服务。")
+            case .hostTooOld: return String(localized: "Typefly AI 输入法的版本太旧：更新它，或者在菜单栏小飞图标 › 设置… 里自己接一个 AI 服务。")
             case .notConfigured: return String(localized: "还没接上 AI 服务：菜单栏小飞图标 › 设置…，选 ChatGPT 订阅、Claude 或者别家都行。")
-            case .needsConsent: return String(localized: "要先在 Typefly AI 键盘的设置里同意把内容发给 AI 服务，或者在菜单栏小飞图标 › 设置… 里自己接一个。")
+            case .needsConsent: return String(localized: "要先在 Typefly AI 输入法的设置里同意把内容发给 AI 服务，或者在菜单栏小飞图标 › 设置… 里自己接一个。")
             case .notAllowed: return String(localized: "这一份 Typefly Desk 借不到键盘里的 AI（签名不一样）：菜单栏小飞图标 › 设置… 里自己接一个 AI 服务。")
             case .failed(let m): return m
             }
@@ -979,7 +979,7 @@ enum HostAI {
     /// 现在用的 AI 会做什么（和键盘的扩展接口同一套号）：0 没接上，1 问答，2 上网搜，3 一行一行边写边交。自己接的都会一行一行交
     static func hostAPI() -> Int { DeskAI.own ? (DeskAI.ready ? 3 : 0) : keyboardAPI() }
 
-    /// Typefly AI 键盘的扩展接口是第几版（读它的 Info.plist；每次都直接读：更新过不用重启）；没装是 0
+    /// Typefly AI 输入法的扩展接口是第几版（读它的 Info.plist；每次都直接读：更新过不用重启）；没装是 0
     static func keyboardAPI() -> Int {
         guard let app = hostApp() else { return 0 }
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
@@ -994,7 +994,7 @@ enum HostAI {
         let input = try JSONSerialization.data(withJSONObject: request)
         let output = try await run(app.appendingPathComponent("Contents/MacOS/Typefly"), arguments: ["--ext-ai"], input: input, timeout: 120)
         guard let reply = (try? JSONSerialization.jsonObject(with: output)) as? [String: Any] else {
-            throw Failure.failed(String(localized: "Typefly AI 键盘没有回答，再试一次？"))
+            throw Failure.failed(String(localized: "Typefly AI 输入法没有回答，再试一次？"))
         }
         return reply
     }

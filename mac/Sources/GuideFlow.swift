@@ -718,14 +718,7 @@ final class ScreenGuide: NSObject {
     }
 
     /// 「好的」：跟着你说的语言
-    static func yes(_ text: String) -> String {
-        switch Speaker.language(of: text).prefix(2) {
-        case "zh": return "好的。"
-        case "ja": return "はい。"
-        case "ko": return "네."
-        default: return "OK."
-        }
-    }
+    static func yes(_ text: String) -> String { ReplyStyle.current.yes(Speaker.language(of: text)) }
 
     /// 做到下一步：「好的，把库存改成 20」
     private func sayStep(_ text: String) {
@@ -796,6 +789,8 @@ final class ScreenGuide: NSObject {
         panel.onRemoveFile = { [weak self] in self?.removeFile($0) }
         panel.onNext = { [weak self] in self?.userPressedNext() }
         panel.onEnd = { [weak self] in self?.endPressed() }
+        panel.onPeek = { [weak self] in self?.peekClicked() }
+        startPeek()
         panel.onPause = { [weak self] in self?.pause(byInput: false) }
         panel.onResume = { [weak self] in
             guard let self else { return }
@@ -1365,6 +1360,7 @@ final class ScreenGuide: NSObject {
         }
     }
 
+    private var fromHistoryName = false
     private func ask(_ text: String) {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // 做法要问你的参数：空着回车就用上次的
@@ -1387,6 +1383,24 @@ final class ScreenGuide: NSObject {
         if let d = dueItem {
             dueItem = nil
             GuideSchedule.shared.answered(d.id, d.isReminder ? .ok : .later)
+        }
+        // 你说的就是一个技能的名字（「下载账单」「帮我跑一下下载账单」「用技能 下载账单」）：摆出这个技能的计划，你点开始再做。
+        // 名字不对就去「我的技能」里改名（用户 12-18：默认起的名字和想做的不一样时，改了名字小飞才认得）
+        if recipeStarting == nil, renaming == nil, let r = GuideRecipe.matching(q, among: GuideRecipe.all()) {
+            guideLog.notice("ask: matches a skill by name")
+            runRecipe(r)
+            return
+        }
+        // 说的是历史记录里你起的名字：照那条「要做的事」再做一遍
+        if recipeStarting == nil, !fromHistoryName {
+            let named = TaskHistory.load().filter { !$0.name.isEmpty }
+            if let k = NameMatch.pick(q, names: named.map(\.name)) {
+                guideLog.notice("ask: matches a named history entry")
+                fromHistoryName = true
+                defer { fromHistoryName = false }
+                ask(named[k].goal)
+                return
+            }
         }
         Self.recipeMode = recipeStarting != nil ? .goal : nil
         // 你用嘴说的是「做什么」（不是问在哪、怎么弄）：就动手做，不管上次停在「指给我看」
@@ -5678,6 +5692,54 @@ final class ScreenGuide: NSObject {
         windowsBeforeAction = WindowList.ids(of: own.pid)
         knownWindows = windowsBeforeAction
         frontBeforeAction = WindowList.front()?.id
+    }
+
+    // MARK: 提问框里的小图：正在做的窗口不在最前面时（后台查机票这类），摆一张它的小图，点一下拿到最前面（用户 12-18）
+
+    private var peekTimer: Timer?
+    private var peekShooting = false
+    /// 测试用：假的截图、假的最前面窗口
+    static var peekCaptureForTest: ((TaskWindow) -> CGImage?)?
+    static var peekFrontForTest: (() -> TaskWindow?)?
+    static var peekRaisedForTest: ((TaskWindow) -> Void)?
+
+    /// 小飞正在哪个窗口里做事：后台任务是它自己的浏览器窗口，别的是任务窗口
+    var peekWindow: TaskWindow? {
+        guard active, !goal.isEmpty, !finished, !awaitingPlan, !confirmingPlan, watching == nil else { return nil }
+        guard let w = (plan?.background == true ? ownWindow : nil) ?? taskWindow, w.pid != getpid() else { return nil }
+        return Self.peekCaptureForTest != nil || WindowList.exists(w.id) ? w : nil
+    }
+
+    private func startPeek() {
+        guard peekTimer == nil else { return }
+        peekTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.peekTick() }
+    }
+
+    func peekTick() {
+        guard let w = peekWindow else { panel.showPeek(nil, app: ""); return }
+        let front = Self.peekFrontForTest?() ?? WindowList.front()
+        // 它就在最前面：你看得见，不用小图
+        if front?.id == w.id { panel.showPeek(nil, app: ""); return }
+        let app = NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? ""
+        if let fake = Self.peekCaptureForTest { panel.showPeek(fake(w), app: app); return }
+        guard !peekShooting else { return }
+        peekShooting = true
+        Task { @MainActor [weak self] in
+            let img = await SidePreview.thumbnail(of: w, width: 264)
+            guard let self else { return }
+            self.peekShooting = false
+            // 拍的时候窗口换了、任务完了：不摆
+            guard self.peekWindow == w else { return }
+            if let img { self.panel.showPeek(img, app: app) }
+        }
+    }
+
+    private func peekClicked() {
+        guard let w = peekWindow else { return }
+        guideLog.notice("peek: 点了小图，把正在做的窗口拿到前面")
+        panel.showPeek(nil, app: "")
+        if let f = Self.peekRaisedForTest { f(w); return }
+        Task { await AX.run { OwnWindow.giveBack(w) } }
     }
 
     /// 测试、开发时可以不摆侧边预览
@@ -11779,6 +11841,48 @@ extension ScreenGuide {
             keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
             c("声音：写给人看的说明", Voices.detail(yue) == "女声 · 普通话" && Voices.detail(ting) == "标准 · 女声 · 普通话" && Voices.detail(meijia) == "标准 · 女声 · 台湾", Voices.detail(yue) + " / " + Voices.detail(ting))
             c("声音：有没有更好的", with([ting, sam, ava]) { !Voices.hasBetter(language: "zh-CN") && Voices.hasBetter(language: "en-US") })
+            do {
+                let pp = GuidePanel()
+                var clicked = 0
+                pp.onPeek = { clicked += 1 }
+                let ctx = CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                let img = ctx.makeImage()!
+                c("小图：平时不摆", !pp.peekShownForTest)
+                pp.showPeek(img, app: "Safari")
+                c("小图：正在做的窗口在后面时摆出来", pp.peekShownForTest)
+                pp.clickPeekForTest()
+                c("小图：点一下就去把那个窗口拿到前面", clicked == 1)
+                pp.showPeek(nil, app: "")
+                c("小图：窗口到前面了 / 做完了就拿掉", !pp.peekShownForTest)
+            }
+            do {
+                func rr(_ n: String) -> GuideRecipe { let r = GuideRecipe(); r.name = n; return r }
+                let all = [rr("下载账单"), rr("下载账单 PDF"), rr("查机票")]
+                func m(_ q: String) -> String? { GuideRecipe.matching(q, among: all)?.name }
+                c("技能：说的就是名字，认出来", m("下载账单") == "下载账单" && m("查机票。") == "查机票")
+                c("技能：「帮我跑一下下载账单」「用技能 查机票」也认", m("帮我跑一下下载账单") == "下载账单" && m("用技能 查机票 去东京") == "查机票")
+                c("技能：两个都对得上时认名字长的", m("下载账单PDF") == "下载账单 PDF")
+                c("技能：长长一句别的事不当成技能", m("查机票的时候顺便把酒店也订了") == nil && m("下载") == nil, String(describing: m("查机票的时候顺便把酒店也订了")))
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("retitle-\(UUID().uuidString).jsonl")
+                let line = #"{"goal":"打开网页","end":"done","score":90,"time":"2026-12-18T10:00:00"}"#
+                try? (line + "\n").write(to: tmp, atomically: true, encoding: .utf8)
+                let e = TaskHistoryEntry(file: tmp, line: line, time: nil, goal: "打开网页", mode: "Goal", app: "", steps: [], changes: [], seconds: 0, score: 90, reason: "")
+                let ok = TaskHistory.edit(e, name: "东京机票", goal: "查明天去东京最便宜的机票")
+                let after = (try? String(contentsOf: tmp, encoding: .utf8)) ?? ""
+                c("历史记录：能起名字、改要做的事，原来的留着", ok && after.contains("\"name\":\"东京机票\"") && after.contains("\"goal\":\"查明天去东京最便宜的机票\"") && after.contains("\"goalBefore\":\"打开网页\""), after)
+                c("历史记录：说起的名字认得出来", NameMatch.pick("帮我再做一下东京机票", names: ["东京机票", "下载账单"]) == 0 && NameMatch.pick("东京天气怎么样", names: ["东京机票"]) == nil)
+                try? FileManager.default.removeItem(at: tmp)
+            }
+            let wasStyle = UserDefaults.standard.string(forKey: "reply.style")
+            ReplyStyle.current = .smooth
+            c("语气：默认「通顺」，规则里什么都不加，「好的」照旧", ReplyStyle.current.rule.isEmpty && ScreenGuide.yes("关掉它") == "好的。" && ScreenGuide.yes("close it") == "OK.")
+            ReplyStyle.current = .playful
+            c("语气：选了「幽默」，AI 规则末尾带上口气要求，「好的」变成「收到！」",
+              GuideBrain.systemFor(mode: nil, window: "x", goal: "关掉 ChatGPT", items: []).hasSuffix(ReplyStyle.playful.rule) && ScreenGuide.yes("关掉它") == "收到！")
+            ReplyStyle.current = .concise
+            c("语气：「简洁」说「好。」，例子是「关了。」", ScreenGuide.yes("关掉它") == "好。" && ReplyStyle.concise.example == "关了。")
+            c("语气：七种名字和输入法的说话风格一样", ReplyStyle.allCases.map(\.rawValue) == ["smooth", "polite", "warm", "eq", "concise", "formal", "playful"])
+            if let wasStyle { UserDefaults.standard.set(wasStyle, forKey: "reply.style") } else { UserDefaults.standard.removeObject(forKey: "reply.style") }
             Voices.mainForTest = "ja-JP"
             c("声音：你的语言不是中文，也挑最好的", with([kyoko, otoya, ting, yue, sam]) { Voices.info(for: "ja") == otoya && Voices.info(for: "zh") == yue })
             Voices.mainForTest = nil; Voices.listForTest = nil; Voices.reload()

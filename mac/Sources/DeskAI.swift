@@ -4,7 +4,7 @@ import Security
 // MARK: - 自己接的 AI
 //
 // 选一种就能用：ChatGPT 订阅（官方登录，走你自己的套餐额度）、Claude 的 API Key、别家 OpenAI 兼容的接口（DeepSeek、通义、Kimi、Gemini……）。
-// 装了 Typefly AI 键盘的人不用再接一次：默认借它接好的那个（HostAI，经 Typefly --ext-ai）。
+// 装了 Typefly AI 输入法的人不用再接一次：默认借它接好的那个（HostAI，经 Typefly --ext-ai）。
 // 钥匙和登录凭证只存在这台 Mac 的钥匙串里；请求从这台 Mac 直接发给你选的那家，不经过我们。
 
 enum DeskAI {
@@ -12,7 +12,7 @@ enum DeskAI {
         case keyboard, chatgpt, claude, other
         var title: String {
             switch self {
-            case .keyboard: return String(localized: "用 Typefly AI 键盘里接好的")
+            case .keyboard: return String(localized: "用 Typefly AI 输入法里接好的")
             case .chatgpt: return String(localized: "ChatGPT 订阅（不用 Key）")
             case .claude: return "Claude（API Key）"
             case .other: return String(localized: "其他（OpenAI 兼容接口）")

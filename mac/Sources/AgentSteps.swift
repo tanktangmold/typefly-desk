@@ -34,7 +34,7 @@ enum KeyPress {
     ]
 
     /// 拆开 "Shift+Tab"、"Cmd+S"、"⌘S"、"Enter"；不认识的、不让按的是 nil
-    static func parse(_ raw: String) -> Spec? {
+    static func parse(_ raw: String, anyKey: Bool = false) -> Spec? {
         var t = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         t = t.replacingOccurrences(of: "⌘", with: "cmd+").replacingOccurrences(of: "⇧", with: "shift+")
             .replacingOccurrences(of: "⌃", with: "ctrl+").replacingOccurrences(of: "⌥", with: "option+")
@@ -49,7 +49,7 @@ enum KeyPress {
             default: other = true          // option、alt 这类：不按
             }
         }
-        if Asked.full, let s = freeKey(last, cmd: cmd, shift: shift, option: parts.contains { ["option", "opt", "alt"].contains($0) }, odd: parts) { return s }
+        if Asked.full || anyKey, let s = freeKey(last, cmd: cmd, shift: shift, option: parts.contains { ["option", "opt", "alt"].contains($0) }, odd: parts) { return s }
         if other { return nil }
         if cmd {
             // ⌘⇧G：打开文件的窗口里「前往文件夹」（上传文件时输完整路径用；只是换个地方看，不改、不发什么）
@@ -158,8 +158,9 @@ enum AppNotes {
 extension AX {
     /// 按一个键：只送给任务窗口那个 App（光标不动）。在后台时，那个 App 当前的窗口得是任务窗口才送（不然键会跑到它别的窗口里）。
     /// target：要按给它的那一项（不在焦点上的先把焦点放过去；已经在焦点上的不再碰：网页里刚点出来的框，再设一次焦点会被收起来）
-    static func press(key raw: String, on target: AXUIElement?, in task: TaskWindow, front: Bool) -> String {
-        guard let spec = KeyPress.parse(raw) else { return "unknown key" }
+    /// anyKey：别的 AI 通过 MCP 按的（它自己决定按什么，和截图式的电脑控制一样什么组合都能按，只有清倒废纸篓不按）
+    static func press(key raw: String, on target: AXUIElement?, in task: TaskWindow, front: Bool, anyKey: Bool = false) -> String {
+        guard let spec = KeyPress.parse(raw, anyKey: anyKey) else { return "unknown key" }
         let app = AXUIElementCreateApplication(task.pid)
         AXUIElementSetMessagingTimeout(app, 1.0)
         if !front, let fw = element(app, kAXFocusedWindowAttribute), !isTask(fw, task), !isTaskSheet(fw, task) {
