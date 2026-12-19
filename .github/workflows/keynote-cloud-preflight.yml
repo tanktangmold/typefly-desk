@@ -1,0 +1,30 @@
+name: Keynote cloud preflight
+on:
+  push:
+    branches: [dot/keynote-cloud-preflight]
+permissions:
+  contents: read
+jobs:
+  keynote-availability:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - name: Verify access to a native Keynote installation and audio resources
+        run: |
+          sw_vers
+          uname -m
+          /usr/sbin/system_profiler SPAudioDataType -detailLevel mini
+          cat > "$RUNNER_TEMP/KeynoteProbe.swift" <<'SWIFT'
+          import AppKit
+          import Foundation
+          let id = "com.apple.iWork.Keynote"
+          if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
+             let bundle = Bundle(url: url), bundle.bundleIdentifier == id {
+              let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "unknown"
+              print("Native Keynote found: \(url.path), version \(version)")
+          } else {
+              print("BLOCKED: No native Keynote installation registered on this runner.")
+              exit(4)
+          }
+          SWIFT
+          /usr/bin/swift "$RUNNER_TEMP/KeynoteProbe.swift"
