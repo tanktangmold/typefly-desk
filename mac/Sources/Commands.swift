@@ -590,7 +590,9 @@ enum Commands {
                         "LOGNAME=\(NSUserName())", "LANG=en_US.UTF-8", "LC_CTYPE=en_US.UTF-8", "PAGER=cat", "MANPAGER=cat", "NO_COLOR=1"]
             for k in ["TMPDIR", "__CF_USER_TEXT_ENCODING"] { if let v = env[k] { vars.append("\(k)=\(v)") } }
 
-            var argv: [UnsafeMutablePointer<CChar>?] = ["/bin/zsh", "-f", "-c", command].map { strdup($0) } + [nil]
+            // Keep the array's element type explicit for Swift's imported C overloads.
+            let arguments: [String] = ["/bin/zsh", "-f", "-c", command]
+            var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
             var envp: [UnsafeMutablePointer<CChar>?] = vars.map { strdup($0) } + [nil]
             defer { argv.forEach { free($0) }; envp.forEach { free($0) } }
             var child: pid_t = 0
