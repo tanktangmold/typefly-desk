@@ -74,7 +74,8 @@ if argv[1] == "fixtures" {
             req.recognitionLevel = mode == "fast" ? .fast : .accurate
             req.usesLanguageCorrection = false
             let supported = try req.supportedRecognitionLanguages()
-            let languages = ["zh-Hans", "ja-JP", "en-US"].filter { supported.contains($0) }
+            let order = mode == "accurate-ja" ? ["ja-JP", "zh-Hans", "en-US"] : ["zh-Hans", "ja-JP", "en-US"]
+            let languages = order.filter { supported.contains($0) }
             if !languages.isEmpty { req.recognitionLanguages = languages }
             try VNImageRequestHandler(cgImage: image).perform([req])
             let lines: [[String: Any]] = (req.results ?? []).compactMap { o in

@@ -54,7 +54,7 @@ if sys.argv[2]=="tank":
     try: chrome()
     except Exception as e: (p/"tank-status.txt").write_text(f"Benchmark did not complete: {e}\n")
 else:
-    result=[summary(json.loads((p/f).read_text())) for f in ("vision-accurate.json","vision-fast.json","tank.json") if (p/f).exists()]
+    result=[summary(json.loads((p/f).read_text())) for f in ("vision-accurate.json","vision-fast.json","vision-accurate-ja.json","tank.json") if (p/f).exists()]
     data=dict(measurements=result)
     if (p/"tank-status.txt").exists(): data["tank_status"]=(p/"tank-status.txt").read_text().strip()
     print(json.dumps(data,ensure_ascii=False,indent=2))

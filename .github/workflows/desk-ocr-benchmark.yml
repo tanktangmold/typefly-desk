@@ -21,6 +21,7 @@ jobs:
           "$RUNNER_TEMP/ocrbench" fixtures "$out"
           "$RUNNER_TEMP/ocrbench" accurate "$out" 5
           "$RUNNER_TEMP/ocrbench" fast "$out" 5
+          "$RUNNER_TEMP/ocrbench" accurate-ja "$out" 5
       - name: Request Screen AI through an isolated Chrome profile
         run: |
           out="$RUNNER_TEMP/ocr-result"
@@ -33,6 +34,8 @@ jobs:
           profile="$RUNNER_TEMP/tank-chrome"
           mkdir -p "$profile"
           "$chrome" --user-data-dir="$profile" --no-first-run --force-renderer-accessibility --enable-features=PdfSearchify,ScreenAIOCREnabled "file://$out/image-only.pdf" > "$out/chrome.log" 2>&1 &
+          browser_pid=$!
+          trap 'kill "$browser_pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 32); do
             lib="$(find "$profile" -type f \( -iname '*screen*ai*.dylib' -o -iname '*screen*ai*.so' \) -print -quit)"
             if [ -n "$lib" ]; then
@@ -45,6 +48,10 @@ jobs:
           done
           find "$profile" -maxdepth 3 -iname '*screen*ai*' -print
           echo 'Chrome did not provision a Screen AI binary in its isolated profile during the 6.4-minute window.' > "$out/tank-status.txt"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+          cache: false
       - name: Measure Tank-OCR using the Chrome-provisioned component
         run: |
           out="$RUNNER_TEMP/ocr-result"
