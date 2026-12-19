@@ -20,7 +20,7 @@ jobs:
           xcodebuild -version
           sw_vers
           uname -m
-          zsh mac/build.sh
+          zsh mac/build.sh --cloud-test
       - name: Run fixture-based long-task, file and MCP tests
         run: |
           bin="$PWD/mac/build/Typefly Desk.app/Contents/MacOS/TypeflyGuide"
@@ -33,6 +33,25 @@ jobs:
           "$RUNNER_TEMP/desk-pointer-tests"
       - name: Run offline target and policy tests
         run: zsh mac/Tests/freefall-test.sh --quick
+      - name: Package the verified Mac test build
+        if: success()
+        run: |
+          APP="$PWD/mac/build/Typefly Desk.app"
+          codesign --verify --deep --strict "$APP"
+          file "$APP/Contents/MacOS/TypeflyGuide"
+          mkdir -p out/mac
+          sha7="$(git rev-parse --short=7 HEAD)"
+          name="TypeFly-Desk-Mac-${sha7}-TEST-NOT-NOTARIZED.zip"
+          ditto -c -k --keepParent "$APP" "out/mac/$name"
+          cd out/mac
+          shasum -a 256 "$name" > "$name.sha256"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: typefly-desk-mac-test
+          path: out/mac/*
+          if-no-files-found: error
+          retention-days: 7
   windows:
     runs-on: windows-2025
     timeout-minutes: 20

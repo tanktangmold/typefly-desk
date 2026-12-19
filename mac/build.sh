@@ -1,12 +1,15 @@
 #!/bin/zsh
 # 编译 Typefly Desk（会动手的桌面助手小飞）。
 # --install：装到 ~/Applications，并在后台打开
+# --cloud-test：非优化测试构建，只打包，不安装或打开
 set -e
 cd "${0:A:h}"
 OUT=build
 APP="$OUT/Typefly Desk.app"
 mkdir -p $OUT
-swiftc -O -swift-version 5 -target arm64-apple-macos26.4 -module-name TypeflyGuide \
+flags=(-O)
+if [[ "${1:-}" == "--cloud-test" ]]; then flags=(-Onone -j 4); fi
+swiftc "${flags[@]}" -swift-version 5 -target arm64-apple-macos26.4 -module-name TypeflyGuide \
   -framework AppKit -framework ScreenCaptureKit -framework Vision -framework Carbon -framework Speech -framework AVFoundation \
   Sources/*.swift -o $OUT/TypeflyGuide
 rm -rf "$APP"
