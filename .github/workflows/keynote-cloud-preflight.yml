@@ -62,6 +62,41 @@ jobs:
           exit(5)
           SWIFT
           /usr/bin/swift "$RUNNER_TEMP/PreviewProbe.swift" "$RUNNER_TEMP"
+      - name: Verify real Preview exposes the resize and color tools
+        run: |
+          cat > "$RUNNER_TEMP/PreviewMenus.swift" <<'SWIFT'
+          import AppKit
+          import ApplicationServices
+          import Foundation
+          func attr<T>(_ e: AXUIElement, _ key: String) -> T? {
+              var out: CFTypeRef?
+              guard AXUIElementCopyAttributeValue(e, key as CFString, &out) == .success else { return nil }
+              return out as? T
+          }
+          func children(_ e: AXUIElement) -> [AXUIElement] { attr(e, "AXChildren") ?? [] }
+          func title(_ e: AXUIElement) -> String { attr(e, "AXTitle") ?? "" }
+          guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Preview").first else {
+              print("BLOCKED: Preview not running"); exit(21)
+          }
+          let a = AXUIElementCreateApplication(app.processIdentifier)
+          AXUIElementSetMessagingTimeout(a, 0.25)
+          let windows: [AXUIElement] = attr(a, "AXWindows") ?? []
+          guard windows.contains(where: { title($0).contains("typefly-editor-fixture") }) else {
+              print("BLOCKED: cannot confirm the synthetic fixture window"); exit(22)
+          }
+          guard let menuBar: AXUIElement = attr(a, "AXMenuBar"),
+                let tools = children(menuBar).first(where: { title($0) == "Tools" }) else {
+              print("BLOCKED: Preview Tools menu not accessible"); exit(23)
+          }
+          let commands = children(tools).flatMap(children).map(title)
+          print("Preview adjustment commands found: " + commands.filter { $0.hasPrefix("Adjust") }.joined(separator: ", "))
+          guard commands.contains(where: { $0.hasPrefix("Adjust Size") }),
+                commands.contains(where: { $0.hasPrefix("Adjust Color") }) else {
+              print("BLOCKED: matching menu actions unavailable"); exit(24)
+          }
+          print("VERIFIED: original fixture window and native resize/color menu entries. No command invoked or product capability inferred.")
+          SWIFT
+          /usr/bin/swift "$RUNNER_TEMP/PreviewMenus.swift"
       - name: Verify whether the unmodified TypeFly action and pause routes can meet the requested gate
         if: always()
         run: |
