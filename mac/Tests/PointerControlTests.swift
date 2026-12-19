@@ -1,5 +1,8 @@
-// Foundation only: safe on a cloud runner without a GUI, AX access or a mouse.
+// Geometry and timing only: no GUI, AX access or real mouse required.
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 @main
 struct PointerControlTests {

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Timing of the visible Typefly indicator only. Never controls the hardware pointer,
 /// a permission prompt, or the time allowed for a target app to settle.
