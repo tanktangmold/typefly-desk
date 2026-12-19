@@ -214,7 +214,14 @@ extension CGPath {
     }
     var roughLength: CGFloat {
         let p = walk(40)
-        return p.count < 2 ? 0 : (1..<p.count).reduce(0) { $0 + hypot(p[$1].x - p[$1 - 1].x, p[$1].y - p[$1 - 1].y) }
+        guard p.count > 1 else { return 0 }
+        var length: CGFloat = 0
+        for i in 1..<p.count {
+            let dx: CGFloat = p[i].x - p[i - 1].x
+            let dy: CGFloat = p[i].y - p[i - 1].y
+            length += hypot(dx, dy)
+        }
+        return length
     }
 }
 
