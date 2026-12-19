@@ -324,6 +324,19 @@ struct FreefallTests {
         let frame = fixture()
         targetTests(frame)
         #if !TYPEFLY_BASELINE
+        Asked.follow("Please permanently delete these files", full: true)
+        for label in ["Delete permanently", "Empty Recycle Bin", "永久删除", "完全に削除"] {
+            check(GuideStep.requiresManualReview(label) && GuideStep.isRisky(label), "Keep irreversible action manual: \(label)")
+        }
+        check(!GuideStep.requiresManualReview("Open Trash"), "Opening Trash is not permanent deletion")
+        Asked.reset()
+        for command in ["Stop!", "请先停", "一旦、待って", "pause"] {
+            let shouldPause = command != "一旦、待って"
+            check(TalkWords.earlyPause(command) == shouldPause, "Partial voice pause allowlist: \(command)")
+        }
+        for command in ["continue", "cancel", "听", "stop sharing", "暂停共享"] {
+            check(!TalkWords.earlyPause(command), "Do not execute partial speech: \(command)")
+        }
         previewTests()
         do { try await exchangeTests() } catch { check(false, "synthetic wire protocol failed: \(error)") }
         await cacheTests(frame)

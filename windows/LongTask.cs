@@ -42,6 +42,13 @@ internal sealed class LongLabel
         ["expanded"] = new JsonArray(Expanded.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray()),
     };
 
+    public LongLabel Snapshot()
+    {
+        var copy = (LongLabel)MemberwiseClone();
+        copy.Expanded = new List<string>(Expanded);
+        return copy;
+    }
+
     public static LongLabel From(JsonObject o)
     {
         var kind = LongJson.S(o, "kind");
@@ -166,13 +173,20 @@ internal sealed class LongTaskState
 
     public LongLabel? Label(string tag)
     {
-        if (LongTask.NumberIn(tag) is not int n) return null;
-        var kind = tag.Contains("文件") || tag.Contains("file", StringComparison.OrdinalIgnoreCase) ? "file" : tag.Contains("窗口") ? "window" : "page";
-        return Labels.FirstOrDefault(l => l.N == n && l.Kind == kind) ?? Labels.FirstOrDefault(l => l.N == n);
+        var m = Regex.Match(tag.Trim(), @"\A(页面|頁面|文件|窗口|視窗|page|file|window)?\s*#?\s*([1-9][0-9]*)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (!m.Success || !int.TryParse(m.Groups[2].Value, out int n)) return null;
+        string? kind = m.Groups[1].Value.ToLowerInvariant() switch
+        {
+            "页面" or "頁面" or "page" => "page", "文件" or "file" => "file", "窗口" or "視窗" or "window" => "window", _ => null,
+        };
+        var hits = Labels.Where(l => l.N == n && (kind == null || kind == l.Kind)).Take(2).ToArray();
+        return hits.Length == 1 ? hits[0] : null;
     }
 
     public void Save()
     {
+        var savedAt = DateTime.UtcNow;
+        string? temp = null;
         try
         {
             var o = new JsonObject
@@ -181,12 +195,17 @@ internal sealed class LongTaskState
                 ["items"] = new JsonArray(Items.Select(i => (JsonNode?)i.Json()).ToArray()),
                 ["labels"] = new JsonArray(Labels.Select(l => (JsonNode?)l.Json()).ToArray()),
                 ["values"] = new JsonArray(Values.Select(v => (JsonNode?)new JsonArray(v.Name, v.Value)).ToArray()),
-                ["current"] = Current, ["started"] = Started, ["mode"] = Mode, ["when"] = When.ToString("o"),
+                ["current"] = Current, ["started"] = Started, ["mode"] = Mode, ["when"] = savedAt.ToString("o"),
             };
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, o.ToJsonString(), Encoding.UTF8);
+            // Same volume, unique temp: readers see the previous checkpoint or the complete new one.
+            temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, o.ToJsonString(), Encoding.UTF8);
+            File.Move(temp, FilePath, overwrite: true);
+            When = savedAt;
         }
         catch (Exception e) { Log.Write($"长任务：存不下来（{e.GetType().Name}）"); }
+        finally { if (temp != null) { try { File.Delete(temp); } catch { } } }
     }
 
     /// 两个星期以内的、还有没做完的才拿出来（别的删掉）
@@ -200,7 +219,7 @@ internal sealed class LongTaskState
             {
                 Goal = LongJson.S(o, "goal"), Source = LongJson.S(o, "source"), Origin = LongJson.S(o, "origin"), Summary = LongJson.S(o, "summary"),
                 Current = LongJson.I(o, "current", 0), Started = LongJson.B(o, "started"), Mode = LongJson.I(o, "mode", 2),
-                When = DateTime.TryParse(LongJson.S(o, "when"), null, System.Globalization.DateTimeStyles.RoundtripKind, out var w) ? w : DateTime.Now,
+                When = DateTime.TryParse(LongJson.S(o, "when"), null, System.Globalization.DateTimeStyles.RoundtripKind, out var w) ? w.ToUniversalTime() : DateTime.MinValue,
             };
             l.SourceChars = LongJson.I(o, "sourceChars", l.Source.Length);
             if (o["items"] is JsonArray items) l.Items = items.OfType<JsonObject>().Select(LongItem.From).ToList();
@@ -209,7 +228,7 @@ internal sealed class LongTaskState
                 foreach (var v in values.OfType<JsonArray>())
                     if (v.Count == 2 && v[0] is JsonValue a && a.TryGetValue<string>(out var name) && v[1] is JsonValue b && b.TryGetValue<string>(out var value))
                         l.Values.Add((name, value));
-            if (l.Goal.Length == 0 || l.Items.Count == 0 || l.FirstOpen < 0 || DateTime.Now - l.When > TimeSpan.FromDays(14)) { Clear(); return null; }
+            if (l.Goal.Length == 0 || l.Items.Count == 0 || l.FirstOpen < 0 || DateTime.UtcNow - l.When > TimeSpan.FromDays(14)) { Clear(); return null; }
             return l;
         }
         catch { return null; }
@@ -704,7 +723,7 @@ internal sealed class LongEnv
     public Func<List<IntPtr>> Windows = () => new List<IntPtr>();
     public Func<IntPtr, Task<string>> Url = _ => Task.FromResult("");
     public Func<IntPtr, string> Title = _ => "";
-    public Func<IntPtr, string> Path = _ => "";       // 这个窗口开着的文件（Windows 多半问不到：按标题里的文件名认）
+    public Func<IntPtr, string> Path = _ => "";       // 绝对路径；读不到就保持为空，不能仅按文件名认。
     public Func<IntPtr, uint> Pid = _ => 0;
     /// 浏览器扩展：这个网址在哪个标签里开着（不管哪个窗口、是不是正显示着），换到那个标签，回来它的窗口；没有就是 0
     public Func<string, Task<IntPtr>>? ActivateUrl;
@@ -745,22 +764,18 @@ internal static class LongPages
 {
     public static bool SameUrl(string a, string b)
     {
-        static string N(string s)
-        {
-            var t = s.Trim();
-            int h = t.IndexOf('#');
-            if (h >= 0) t = t[..h];
-            t = Regex.Replace(t, @"^https?://", "", RegexOptions.IgnoreCase);
-            if (t.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) t = t[4..];
-            return t.TrimEnd('/').ToLowerInvariant();
-        }
-        return a.Length > 0 && b.Length > 0 && N(a) == N(b);
+        if (!Uri.TryCreate(a, UriKind.Absolute, out var x) || !Uri.TryCreate(b, UriKind.Absolute, out var y)
+            || x.Scheme is not ("http" or "https" or "file") || x.Scheme != y.Scheme || x.UserInfo.Length != 0 || y.UserInfo.Length != 0
+            || !string.Equals(x.IdnHost, y.IdnHost, StringComparison.OrdinalIgnoreCase) || x.Port != y.Port) return false;
+        // Hashes and case-sensitive paths can be different records in the same app.
+        return x.AbsolutePath == y.AbsolutePath && x.Query == y.Query && x.Fragment == y.Fragment;
     }
 
     private static bool SamePath(string a, string b)
     {
-        if (a.Length == 0 || b.Length == 0) return false;
-        try { return string.Equals(System.IO.Path.GetFullPath(a).TrimEnd('\\', '/'), System.IO.Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase); }
+        if (!System.IO.Path.IsPathFullyQualified(a) || !System.IO.Path.IsPathFullyQualified(b)) return false;
+        // Per-directory case-sensitive NTFS is supported: a false negative is safer than another file.
+        try { return string.Equals(System.IO.Path.GetFullPath(a).TrimEnd('\\', '/'), System.IO.Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.Ordinal); }
         catch { return false; }
     }
 
@@ -773,35 +788,47 @@ internal static class LongPages
             case "file":
                 if (l.Path.Length == 0) return false;
                 if (SamePath(env.Path(w), l.Path)) return true;
-                // Windows 问不到一个窗口开着哪个文件：标题里有这个文件名就算（「报价.xlsx - Excel」）
-                var file = System.IO.Path.GetFileName(l.Path.TrimEnd('\\', '/'));
-                return file.Length >= 3 && env.Title(w).Contains(file, StringComparison.OrdinalIgnoreCase);
-            default: return l.Title.Length > 0 && env.Title(w) == l.Title;
+                // A browser/PDF viewer can expose the selected local document via the URL,
+                // even when UIA does not expose a native document path. Never trust its title.
+                var address = await env.Url(w);
+                return address.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+                       && Uri.TryCreate(address, UriKind.Absolute, out var document) && document.IsFile
+                       && SamePath(document.LocalPath, l.Path);
+            case "window": return l.Title.Length > 0 && l.Pid != 0 && l.Pid == env.Pid(w) && l.Window == (long)w && env.Title(w) == l.Title;
+            default: return false;
         }
     }
 
     /// 怎么回到编号的页面：先看现在这个窗口；再按网址 / 路径在开着的窗口里找（窗口句柄只是线索：先看它，再看别的）；
     /// 再叫扩展按网址在所有标签里找；再按标题找窗口、找标签（同一个程序的窗口里按标签）；都没有就重新打开
-    public static async Task<LongMove> MoveAsync(LongLabel l, IntPtr current, LongEnv env)
+    public static async Task<LongMove> MoveAsync(LongLabel l, IntPtr current, LongEnv env, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (current != IntPtr.Zero && await MatchesAsync(l, current, env)) return LongMove.Stay;
         var all = env.Windows();
         var hinted = all.Where(w => (long)w == l.Window).Concat(all.Where(w => (long)w != l.Window)).ToList();
         foreach (var w in hinted)
+        {
+            ct.ThrowIfCancellationRequested();
             if (await MatchesAsync(l, w, env)) return LongMove.To(w, w != current);
+        }
+        ct.ThrowIfCancellationRequested();
         if (l.Kind == "page" && l.Url.Length > 0 && env.ActivateUrl != null && await env.ActivateUrl(l.Url) is var found && found != IntPtr.Zero)
             return LongMove.Tab(found, l.Title);
         if (l.Title.Length > 0)
         {
             var sameApp = hinted.Where(w => l.Pid == 0 || env.Pid(w) == l.Pid).ToList();
-            foreach (var w in sameApp)
-                if (env.Title(w) == l.Title) return LongMove.To(w, true);
             if (l.Kind == "page")
                 foreach (var w in sameApp)
+                {
+                    ct.ThrowIfCancellationRequested();
                     if (await env.PressTab(w, l.Title)) return LongMove.Tab(w, l.Title);
+                }
         }
-        if (l.Kind == "page" && l.Url.Length > 0) return LongMove.Reopen(l.Url);
-        if (l.Kind == "file" && l.Path.Length > 0 && (File.Exists(l.Path) || Directory.Exists(l.Path))) return LongMove.Reopen(l.Path);
+        if (l.Kind == "page" && Uri.TryCreate(l.Url, UriKind.Absolute, out var uri) && uri.Scheme is ("http" or "https") && uri.UserInfo.Length == 0) return LongMove.Reopen(l.Url);
+        if (l.Kind == "file" && System.IO.Path.IsPathFullyQualified(l.Path) && File.Exists(l.Path)
+            && System.IO.Path.GetExtension(l.Path).ToLowerInvariant() is (".txt" or ".md" or ".csv" or ".pdf" or ".rtf" or ".docx" or ".xlsx" or ".pptx" or ".png" or ".jpg" or ".jpeg"))
+            return LongMove.Reopen(l.Path);
         return LongMove.None;
     }
 

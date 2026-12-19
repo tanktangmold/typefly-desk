@@ -165,9 +165,28 @@ enum FilesTest {
                 if !XMLParser(data: d).parse() { bad3.append(n) }
             }
         } else { bad3.append("zip") }
-        check("向导写的 PPT：5 页，每个 XML 都是好的（PowerPoint、Keynote 打得开）",
+        check("向导写的 PPT：5 页，含主题，包内每个 XML 都能解析（不等于已在 Keynote 实机打开）",
               bad3.isEmpty && names3.contains("ppt/slides/slide5.xml") && !names3.contains("ppt/slides/slide6.xml") && names3.contains("ppt/theme/theme1.xml"),
               "\(bad3) \(names3)")
+        func shapeNames(_ slide: XNode?) -> [String] {
+            (slide?.descendants("sp") ?? []).compactMap { $0.child("nvSpPr")?.child("cNvPr")?.attr("name") }
+        }
+        let styles3 = try? ZipReader(url: deck)
+        let cover3 = styles3?.xml("ppt/slides/slide1.xml")
+        let pair3 = styles3?.xml("ppt/slides/slide2.xml")
+        check("封面有独立装饰而非图片；两条短要点分别是可编辑文本形状，顺序不变；多要点保留单栏",
+              shapeNames(cover3) == ["Title", "Cover accent"] && shapeNames(pair3) == ["Title", "Point 1", "Point 2"]
+              && pair3?.descendants("t").map(\.text) == ["价格", "A 款 ¥39", "B 款 ¥45"] && pair3?.descendants("pic").isEmpty == true
+              && shapeNames(styles3?.xml("ppt/slides/slide4.xml")) == ["Title", "Content"])
+        let bounds3 = url("layout-boundaries.pptx")
+        let short3 = String(repeating: "短", count: 80)
+        try? OfficeFiles.pptx(["# A", "<A & B>", short3, "# B", short3 + "长", "2"], title: "").write(to: bounds3)
+        let limits3 = try? ZipReader(url: bounds3)
+        check("双栏在 80 字边界保留标点与转义，过长回单栏，不丢原文",
+              shapeNames(limits3?.xml("ppt/slides/slide1.xml")) == ["Title", "Point 1", "Point 2"]
+              && limits3?.xml("ppt/slides/slide1.xml")?.descendants("t").map(\.text) == ["A", "<A & B>", short3]
+              && shapeNames(limits3?.xml("ppt/slides/slide2.xml")) == ["Title", "Content"]
+              && limits3?.xml("ppt/slides/slide2.xml")?.descendants("t").map(\.text) == ["B", short3 + "长", "2"])
         var want3 = "# 第 1 页\n加热鞋调研\n\n# 第 2 页\n价格\nA 款 ¥39\nB 款 ¥45\n\n# 第 3 页\n结论\n选 A 款：便宜、能发日本\n\n# 第 4 页\n十个要点\n"
         want3 += (1...8).map { "要点 \($0)\n" }.joined() + "\n# 第 5 页\n十个要点（续）\n要点 9\n要点 10"
         let r3 = await read(deck)
@@ -468,6 +487,21 @@ enum FilesTest {
               && into11?.deletingLastPathComponent().standardizedFileURL.path == named11.standardizedFileURL.path
               && out11.listText() == "成果（6 个文件，在「成果」文件夹里）：\n• 调研.pptx\n• 纪要.pdf\n• 说明.md\n• 笔记.txt\n• 调研 (2).pptx\n• 汇总.md（在「点名的文件夹」）",
               "\(pptNames11) pdf \(pdfText11.debugDescription) md \(md11.debugDescription)\n       " + (out11.listText() ?? "-"))
+
+        let keyOut = GuideOutputs(folder: mkdir("演示文稿交接"), namePattern: "")
+        if let current = try? keyOut.save(name: "示例.pptx", content: "# 示例") {
+            check("Keynote 只接受当前任务生成的 PPTX，不接受随任务附加/下载的文件、别的任务、PDF 或网址",
+                  keyOut.canOpenInKeynote(current) && !keyOut.canOpenInKeynote(deck) && !out11.canOpenInKeynote(current)
+                  && d11.map { !keyOut.canOpenInKeynote($0) } == true
+                  && !keyOut.canOpenInKeynote(URL(string: "https://example.test/deck.pptx")!))
+            try? fm.moveItem(at: current, to: url("moved-original.pptx"))
+            let gone = !keyOut.canOpenInKeynote(current)
+            try? fm.copyItem(at: deck, to: current)
+            let replaced = !keyOut.canOpenInKeynote(current)
+            try? fm.removeItem(at: current)
+            try? fm.createSymbolicLink(at: current, withDestinationURL: deck)
+            check("交接前重新验证：原文件消失、被同名文件或符号链接替换都不再打开", gone && replaced && !keyOut.canOpenInKeynote(current))
+        } else { check("Keynote 交接测试的成果成功创建", false) }
 
         // 12. 提示词和计划（和 Windows 0.7 一字不差）：read_file 只在放了文件（或写了路径）、向导自己做时发；写进点名的文件夹；做成什么样有 6 个回答
         let goal12 = "把报价单总结成 PPT" + Attachments.forAI([small])

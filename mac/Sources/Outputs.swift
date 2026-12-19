@@ -18,6 +18,26 @@ final class GuideOutputs {
     private(set) var watching = false
     /// 这一次放进成果文件夹的文件
     private(set) var files: [URL] = []
+    // 专门的 Keynote 按钮只接受这次由 save_file 成功新建的演示文稿。下载来的 PPTX、换掉的文件或符号链接都不是它。
+    private struct PresentationIdentity: Equatable {
+        let device: UInt64
+        let inode: UInt64
+
+        init?(_ url: URL) {
+            guard url.isFileURL, url.pathExtension.lowercased() == "pptx",
+                  let a = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  a[.type] as? FileAttributeType == .typeRegular,
+                  let device = a[.systemNumber] as? NSNumber, let inode = a[.systemFileNumber] as? NSNumber else { return nil }
+            self.device = device.uint64Value
+            self.inode = inode.uint64Value
+        }
+    }
+    private var generatedPresentations: [URL: PresentationIdentity] = [:]
+
+    func canOpenInKeynote(_ url: URL) -> Bool {
+        guard let saved = generatedPresentations[url.standardizedFileURL], let current = PresentationIdentity(url) else { return false }
+        return current == saved
+    }
 
     static let types = ["xlsx", "docx", "pptx", "pdf", "csv", "md", "txt", "html"]
     static let partial: Set<String> = ["crdownload", "download", "part", "partial", "tmp", "opdownload"]
@@ -131,6 +151,7 @@ final class GuideOutputs {
         }
         try data.write(to: url, options: .withoutOverwriting)
         files.append(url)
+        if let id = PresentationIdentity(url) { generatedPresentations[url.standardizedFileURL] = id }
         guideLog.notice("outputs: wrote a .\(ext, privacy: .public) file (\(data.count) bytes)")
         return url
     }

@@ -133,6 +133,19 @@ internal static class LongTaskTest
         Check("存盘再读：清单、勾、页面编号和看到哪、值、从第 2 条接着做", back != null && back.Items.Count == 2 && back.Items[0].Done && back.FirstOpen == 1
               && back.Labels[0].Anchor == "第三章" && back.Labels[0].ListPage == 3 && Math.Abs(back.Labels[0].Fraction - 0.4) < 0.001
               && back.Value("活动编号") == "CP-1" && back.Label("页面1") != null);
+        l.When = DateTime.UtcNow.AddDays(-16);
+        l.Save();
+        Check("正在做的任务按最后存盘计时，不会因为两周前开始而消失", LongTaskState.Load() is { } fresh && DateTime.UtcNow - fresh.When < TimeSpan.FromSeconds(10));
+        var disk = JsonNode.Parse(File.ReadAllText(LongTaskState.FilePath))!.AsObject();
+        disk["when"] = DateTime.UtcNow.AddDays(-16).ToString("o");
+        File.WriteAllText(LongTaskState.FilePath, disk.ToJsonString());
+        Check("真正过期的检查点不能恢复", LongTaskState.Load() == null);
+        var win = new LongLabel { Kind = "window" };
+        l.Labels.Add(win);
+        Check("同号按类型解析，未知类型和歧义裸编号不能执行", l.Label("Window #1")?.Kind == "window" && l.Label("页面1")?.Kind == "page"
+              && l.Label("file 1") == null && l.Label("1") == null && l.Label("unknown1") == null);
+        l.Labels = new List<LongLabel> { win };
+        Check("老版本裸编号仅在唯一时可用", l.Label("#1")?.Kind == "window");
         l.Items[1].Done = true;
         l.Save();
         Check("都打勾了的不再拿出来（文件也删了）", LongTaskState.Load() == null && !File.Exists(LongTaskState.FilePath));
@@ -183,15 +196,30 @@ internal static class LongTaskTest
         // 浏览器扩展说这个网址开在一个没显示着的标签里：换到那个标签（不新开）
         var extEnv = new LongEnv { Windows = env.Windows, Url = env.Url, Pid = _ => 77, ActivateUrl = u => Task.FromResult(u.EndsWith("/form") ? (IntPtr)13 : IntPtr.Zero) };
         Check("扩展按网址在没显示着的标签里找到：换到那个标签，不重新打开", (await LongPages.MoveAsync(c, (IntPtr)14, extEnv)).Kind == "tab");
-        Check("网址一样不一样：不管 http(s)://、www.、最后的 /、# 后面的（地址栏常不显示这些）", LongPages.SameUrl("https://www.shop.test/entry/#top", "shop.test/entry")
-              && !LongPages.SameUrl("https://shop.test/entry?id=1", "https://shop.test/entry?id=2") && LongPages.NormalAddress("shop.test/entry") == "https://shop.test/entry"
-              && LongPages.NormalAddress("搜索 一些 字") == "");
+        Check("同标题的标签切换成功不等于到达指定网址", !await LongPages.MatchesAsync(c, cur, tabEnv));
+        Check("网址只允许主机名大小写和默认端口差异，不能混用路径、查询、片段、协议",
+              LongPages.SameUrl("https://SHOP.test:443/form?q=A#first", "https://shop.test/form?q=A#first")
+              && !LongPages.SameUrl("https://shop.test/Form", "https://shop.test/form")
+              && !LongPages.SameUrl("https://shop.test/app#doc-A", "https://shop.test/app#doc-B")
+              && !LongPages.SameUrl("https://shop.test/?id=AB", "https://shop.test/?id=ab")
+              && !LongPages.SameUrl("http://shop.test/", "https://shop.test/")
+              && LongPages.NormalAddress("shop.test/entry") == "https://shop.test/entry" && LongPages.NormalAddress("搜索 一些 字") == "");
+        var duplicate = new LongLabel { Kind = "window", Title = "Untitled", Window = 14, Pid = 77 };
+        var namedEnv = new LongEnv { Title = _ => "Untitled", Pid = w => (long)w == 15 ? 78u : 77u };
+        Check("同标题窗口必须与保存的进程和窗口一致", await LongPages.MatchesAsync(duplicate, cur, namedEnv)
+              && !await LongPages.MatchesAsync(duplicate, (IntPtr)13, namedEnv) && !await LongPages.MatchesAsync(duplicate, (IntPtr)15, namedEnv));
+        Check("恢复时快照不随正在看的标签改变", c.Snapshot().Pid == 77 && c.Snapshot().N == 3 && !ReferenceEquals(c.Snapshot().Expanded, c.Expanded));
         var path = Path.Combine(Path.GetTempPath(), $"long-test-{Environment.ProcessId}.txt");
         File.WriteAllText(path, "x");
         var f = new LongLabel { Kind = "file", N = 1, Path = path };
         Check("文件也编号（文件1）；关掉了重新打开那个文件", f.Tag == "文件1" && await LongPages.MoveAsync(f, cur, env) == LongMove.Reopen(path));
         var fileEnv = new LongEnv { Windows = () => new List<IntPtr> { (IntPtr)21, (IntPtr)22 }, Title = w => (long)w == 22 ? Path.GetFileName(path) + " - 记事本" : "别的", Pid = _ => 5 };
-        Check("文件还开着（窗口标题里有文件名）：找到那个窗口", await LongPages.MoveAsync(f, cur, fileEnv) == LongMove.To((IntPtr)22, true));
+        Check("只有文件名相同，不是打开了正确路径的证据", !await LongPages.MatchesAsync(f, (IntPtr)22, fileEnv));
+        fileEnv.Url = _ => Task.FromResult(new Uri(path).AbsoluteUri);
+        Check("浏览器展示的本地文件按 file: 完整路径确认", await LongPages.MatchesAsync(f, (IntPtr)22, fileEnv));
+        fileEnv.Url = _ => Task.FromResult("");
+        fileEnv.Path = w => (long)w == 22 ? path : "";
+        Check("有完整路径时才自动找回文件", await LongPages.MoveAsync(f, cur, fileEnv) == LongMove.To((IntPtr)22, true));
         try { File.Delete(path); } catch { }
         // 看到哪：最上面那行字、列表第几页、展开了哪块
         var s = new LongLabel();
@@ -525,6 +553,25 @@ internal static class LongTaskTest
             panel.ClickButtonForTest("接着做");
             Check("接着做：从第 2 条做起，做完；页面编号跟着删掉", await Until(12, () => panel.CurrentMessage.Contains("长任务做完了"))
                   && Message("Do ONLY item 2 of 3").Contains("第二件") && !File.Exists(LongTaskState.FilePath), panel.CurrentMessage);
+            if (g.Active) g.End();
+            g.Close();
+            var bad = Saved();
+            bad.Items[1].Page = "页面1";
+            bad.Labels[0].Url = "https://different.test/doc";
+            bad.Labels[0].Title = "Different document";
+            var oldOpen = Guide.OpenPageForTest;
+            var countRevealed = revealed.Count;
+            Guide.OpenPageForTest = _ => task;
+            bad.Save();
+            messages.Clear();
+            g.Start();
+            await Until(4, () => panel.CardTitlesForTest.FirstOrDefault() == "接着做");
+            panel.ClickButtonForTest("接着做");
+            Check("重开错页：停在原步骤，不滚动也不向模型提交下一步",
+                  await Until(6, () => g.LongForTest?.Items[1].Stuck == true)
+                  && panel.CardTitlesForTest.SequenceEqual(new[] { "再试一次", "跳过这条" })
+                  && revealed.Count == countRevealed && Message("Do ONLY item 2 of 3").Length == 0);
+            Guide.OpenPageForTest = oldOpen;
             if (g.Active) g.End();
             g.Close();
             Saved().Save();

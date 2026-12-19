@@ -160,6 +160,8 @@ internal sealed class GuideStep
         "发送", "發送", "送出", "提交", "发布", "發佈", "發布", "下单", "下單", "确认订单", "確認訂單",
         "送信", "返信する", "投稿", "公開する", "注文する", "注文を確定", "購入する", "申し込む",
         "send", "submit", "post", "publish", "place order", "checkout", "check out", "pay now",
+        "永久删除", "彻底删除", "清空回收站", "永久刪除", "清空資源回收筒", "完全に削除", "完全に消去",
+        "permanently delete", "delete permanently", "delete forever", "permanent deletion", "empty recycle bin",
     };
 }
 

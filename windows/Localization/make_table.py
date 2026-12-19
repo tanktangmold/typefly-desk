@@ -9,8 +9,10 @@ import itertools, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUIDE = os.path.dirname(HERE)
-REPO = os.path.dirname(os.path.dirname(GUIDE))
-MAC = os.path.join(REPO, "MacIME", "Guide", "Localization")
+REPO = os.path.dirname(GUIDE)
+MAC = os.path.join(REPO, "mac", "Localization")
+if not os.path.isdir(MAC):
+    MAC = os.path.join(os.path.dirname(REPO), "MacIME", "Guide", "Localization")
 LANGS = ["en", "ja", "ko", "zh-Hant", "de", "fr", "es", "pt-BR", "ru", "th", "vi"]
 # L.T(某个数组[i])：数组里的字也要译
 EXTRA_ARRAYS = ["AutoWaitNames", "PanelLookNames"]

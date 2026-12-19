@@ -96,6 +96,15 @@ enum Asked {
         "購買", "下單", "確認訂單", "購入", "支払", "注文する", "注文を確定", "初期化", "ゴミ箱を空にする",
         "buy", "purchase", "pay", "pay now", "payment", "place order", "subscribe now", "erase", "empty trash", "empty bin",
     ]
+    /// These irreversible actions always stay with the user, even in automatic mode.
+    static let irreversibleWords = [
+        "永久删除", "彻底删除", "清空废纸篓", "清倒废纸篓", "清空回收站",
+        "永久刪除", "清空垃圾桶", "清空資源回收筒",
+        "完全に削除", "完全に消去", "ゴミ箱を空にする",
+        "permanently delete", "delete permanently", "delete forever", "permanent deletion",
+        "empty trash", "empty bin", "empty recycle bin",
+    ]
+
     /// 只是去看一眼的：「支付设置」「购买记录」
     static let justLooking = ["设置", "記錄", "记录", "历史", "歷史", "方式", "管理", "明细", "说明", "详情", "設定", "履歴", "方法", "一覧",
                               "settings", "history", "method", "details", "options", "manage", "records"]

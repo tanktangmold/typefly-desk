@@ -1142,10 +1142,11 @@ internal sealed partial class Guide
     }
 
     /// 开向导自己的浏览器窗口打开 url，放在你的窗口后面；成功后任务就在它上面做（以前开的那个自己的窗口关掉）
-    private async Task<bool> OpenOwnWindowAsync(string url, IntPtr like)
+    private async Task<bool> OpenOwnWindowAsync(string url, IntPtr like, CancellationToken ct = default)
     {
         try
         {
+            ct.ThrowIfCancellationRequested();
             var browser = AnyBrowserWindow(like);
             if (browser == IntPtr.Zero) { Log.Write("自己的浏览器窗口：没找到开着的浏览器"); return false; }
             Native.GetWindowThreadProcessId(browser, out var pid);
@@ -1161,13 +1162,15 @@ internal sealed partial class Guide
                 psi.ArgumentList.Add(m.Value.Replace("\"", ""));
             psi.ArgumentList.Add("--new-window");
             psi.ArgumentList.Add(url);
+            ct.ThrowIfCancellationRequested();
             Process.Start(psi);
             IntPtr mine = IntPtr.Zero;
             for (int i = 0; i < 40 && mine == IntPtr.Zero; i++)
             {
-                await Task.Delay(150);
+                await Task.Delay(150, ct);
                 mine = BrowserWindows(pid).FirstOrDefault(h => !before.Contains(h));
             }
+            ct.ThrowIfCancellationRequested();
             if (mine == IntPtr.Zero) { Log.Write("自己的浏览器窗口：没等到它出来"); return false; }
             // 你的窗口还在前面（它要是自己跳到了前面，把前台还给你）
             if (userFg != IntPtr.Zero && userFg != mine && !IsOurs(userFg))
@@ -1182,9 +1185,10 @@ internal sealed partial class Guide
             ownWindow = taskWindow = mine;
             if (OnlyWindow != IntPtr.Zero) OnlyWindow = mine;   // 测试：以后只看、只截这个窗口
             lastUrl = url;
-            await Task.Delay(1500);   // 等网页打开
+            await Task.Delay(1500, ct);   // 等网页打开
             return true;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception e) { Log.Write($"自己的浏览器窗口：开不了（{e.GetType().Name}）"); return false; }
     }
 

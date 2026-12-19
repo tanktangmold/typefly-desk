@@ -97,6 +97,21 @@ enum LongTaskTest {
         let back = LongTaskState.load()
         check("存盘再读：清单、勾、页面编号和看到哪、值、从第 2 条接着做", back?.items.count == 2 && back?.items[0].done == true && back?.firstOpen == 1
               && back?.labels.first?.anchor == "第三章" && back?.labels.first?.listPage == 3 && back?.value("活动编号") == "CP-1" && back?.label("页面1") != nil)
+        l.when = Date(timeIntervalSinceNow: -16 * 86400)
+        l.save()
+        check("正在做的任务按最后存盘计时，不会因为两周前开始而消失", LongTaskState.load().map { abs($0.when.timeIntervalSinceNow) < 10 } == true)
+        if let data = try? Data(contentsOf: LongTaskState.file), var json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            json["when"] = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -16 * 86400))
+            try? JSONSerialization.data(withJSONObject: json).write(to: LongTaskState.file)
+            check("真正过期的检查点不能恢复", LongTaskState.load() == nil)
+        } else { check("能读测试检查点", false) }
+        var win = LongLabel(); win.kind = "window"
+        l.labels.append(win)
+        check("同一编号按类型解析；未知类型或有歧义的裸编号不能执行",
+              l.label("Window #1")?.kind == "window" && l.label("页面1")?.kind == "page"
+              && l.label("file 1") == nil && l.label("1") == nil && l.label("unknown1") == nil)
+        l.labels = [win]
+        check("老版本裸编号仅在唯一时可用", l.label("#1")?.kind == "window")
         l.items[1].done = true
         l.save()
         check("都打勾了的不再拿出来（文件也删了）", LongTaskState.load() == nil && !FileManager.default.fileExists(atPath: LongTaskState.file.path))
@@ -127,6 +142,19 @@ enum LongTaskTest {
         let tabEnv = LongEnv(windows: env.windows, url: env.url, title: { _ in "别的标题" }, path: { _ in nil },
                              pressTab: { w, t in w.id == 14 && t == "申请表" }, raise: { _ in }, reveal: env.reveal, scrollTo: env.scrollTo, fraction: env.fraction)
         check("在一个窗口的另一个标签里：按那个标签", LongPages.move(to: c, current: TaskWindow(id: 13, pid: 77), env: tabEnv) == .tab(TaskWindow(id: 14, pid: 77), "申请表"))
+        check("同标题的标签切换成功不等于到达指定网址", !LongPages.matches(c, cur, env: tabEnv))
+        check("保留网址的路径大小写、应用路由、查询参数和协议",
+              LongPages.sameURL("https://SHOP.test:443/form?q=A#first", "https://shop.test/form?q=A#first")
+              && !LongPages.sameURL("https://shop.test/Form", "https://shop.test/form")
+              && !LongPages.sameURL("https://shop.test/app#doc-A", "https://shop.test/app#doc-B")
+              && !LongPages.sameURL("https://shop.test/?id=AB", "https://shop.test/?id=ab")
+              && !LongPages.sameURL("http://shop.test/", "https://shop.test/"))
+        var duplicate = LongLabel(); duplicate.kind = "window"; duplicate.title = "Untitled"; duplicate.pid = 77; duplicate.window = 14
+        var namedEnv = env; namedEnv.title = { _ in "Untitled" }
+        check("同标题窗口必须与保存的进程和窗口一致",
+              LongPages.matches(duplicate, cur, env: namedEnv)
+              && !LongPages.matches(duplicate, TaskWindow(id: 13, pid: 77), env: namedEnv)
+              && !LongPages.matches(duplicate, TaskWindow(id: 14, pid: 78), env: namedEnv))
         var f = LongLabel(); f.kind = "file"; f.n = 1; f.path = NSTemporaryDirectory() + "long-test-\(getpid()).txt"
         FileManager.default.createFile(atPath: f.path, contents: Data("x".utf8))
         check("文件也编号（文件1）；关掉了重新打开那个文件", f.tag == "文件1" && LongPages.move(to: f, current: cur, env: env) == .reopen(f.path))
@@ -370,6 +398,27 @@ enum LongTaskTest {
         check("接着做：从第 2 条做起，做完；页面编号跟着删掉", await until(8) { panel.currentMessage.contains("长任务做完了") }
               && message("Do ONLY item 2 of 3").contains("第二件") && !message("Do ONLY item 2 of 3").isEmpty && !FileManager.default.fileExists(atPath: LongTaskState.file.path),
               panel.currentMessage)
+        // Fake reopen says "success" but the visible document is still the old one.
+        saved.items[1].page = "页面1"
+        let oldOpen = OwnWindow.openForTest, oldLabel = saved.labels[0]
+        saved.labels[0].url = "https://different.test/doc"
+        saved.labels[0].title = "Different document"
+        let revealCount = revealed.count
+        OwnWindow.openForTest = { _, _ in task }
+        saved.save()
+        g.end()
+        GuideBrain.fakeMessages = []
+        g.start()
+        _ = await until(3) { panel.cardTitlesForTest.first == "接着做" }
+        _ = panel.pressCardForTest("接着做")
+        check("重开错页：停在原步骤、不滚动、不向模型提交下一步",
+              await until(8) { g.longForTest?.items[1].stuck == true }
+              && panel.cardTitlesForTest == ["再试一次", "跳过这条"]
+              && revealed.count == revealCount && message("Do ONLY item 2 of 3").isEmpty)
+        panel.onEnd?()
+        OwnWindow.openForTest = oldOpen
+        saved.items[1].page = ""
+        saved.labels[0] = oldLabel
         saved.save()
         g.end()
         GuideBrain.fakeAnswers = [step("点「検索」", "open", target: "検索"), step("点「検索」", "open", target: "検索")]

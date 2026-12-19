@@ -475,6 +475,9 @@ internal sealed class DeskSettings : Form
         c.Add(new DeskPickRow(L.T("界面语言"), names, sel, i => BeginInvoke(() => L.Chosen = i == 0 ? "auto" : L.Languages[i - 1].Code)));
         c.Add(new DeskRow(L.T("版本")) { Value = Program.Version });
         Footer(L.T("换了界面语言，设置窗口马上换；提问框等其他窗口下次打开时换。"));
+        Card().Add(new DeskPickRow(L.T("Typefly 指针动画速度"), new[] { L.T("慢速"), L.T("标准"), L.T("快速") },
+            CursorBuddy.SelectedPace, i => { if (!loading) CursorBuddy.ChoosePace(i); }));
+        Footer(L.T("只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。"));
     }
 
     // MARK: 手机

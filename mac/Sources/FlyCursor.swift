@@ -162,9 +162,11 @@ final class CursorBuddy: NSWindow {
     /// 正飞去的地方（尖头要到的，全局坐标）和起飞的时候
     private var flyTo: NSPoint?
     private var flyFrom = NSPoint.zero
-    private var flyStart = Date.distantPast
+    private var flyStart: TimeInterval = 0
+    private var flightDuration = CursorPace.standard.duration
+    private var flightID: UInt64 = 0
     /// 飞过去、停一下（秒）；停完自己飞回鼠标旁边
-    private static let go = 0.3, stay = 0.35
+    private static let stay = 0.35
 
     /// 窗口中心现在在哪；nil：下一帧直接放到鼠标旁边
     private var place: NSPoint?
@@ -201,6 +203,7 @@ final class CursorBuddy: NSWindow {
     }
 
     func stop() {
+        flightID &+= 1
         timer?.invalidate()
         timer = nil
         flyTo = nil
@@ -208,15 +211,20 @@ final class CursorBuddy: NSWindow {
         orderOut(nil)
     }
 
-    /// 向导「点」那一下给你看（你的鼠标不动）：小飞飞到 p（0.3 秒），尖头停在 p 右下方；等它到了再做那一步，它停一下自己飞回来。
+    /// 向导「点」那一下给你看（你的鼠标不动）：小飞按所选速度飞到 p，尖头停在 p 右下方；等它到了再做那一步，它停一下自己飞回来。
     /// 不盖住 p 本身：辅助功能按位置找东西时找到的是那个按钮，不是小飞
     func fly(to p: NSPoint, tap: Bool = true) async {
-        guard timer != nil, !hidden else { return }
+        guard timer != nil, !hidden, !Task.isCancelled else { return }
+        // Snapshot the timing for this flight: a settings change applies on the next one.
+        let duration = CursorPace.read().duration
+        flightDuration = duration
+        flightID &+= 1
+        let id = flightID
         flyFrom = place ?? Self.spot(for: NSEvent.mouseLocation)
         flyTo = p
-        flyStart = Date()
-        try? await Task.sleep(nanoseconds: UInt64((Self.go + 0.05) * 1_000_000_000))
-        if tap && !Task.isCancelled { Ripple.show(at: p) }
+        flyStart = ProcessInfo.processInfo.systemUptime
+        try? await Task.sleep(nanoseconds: UInt64((duration + 0.05) * 1_000_000_000))
+        if tap && id == flightID && !hidden && !Task.isCancelled { Ripple.show(at: p) }
     }
 
     /// 尖头靠着 tip 的右下方时，窗口中心在哪（窗口在 tip 的右下方，不盖住它，也不碰系统的箭头）
@@ -239,18 +247,18 @@ final class CursorBuddy: NSWindow {
             dest = Self.penSpot(for: p)
             busy = true
         } else if let f = flyTo {
-            let t = now.timeIntervalSince(flyStart)
+            let t = ProcessInfo.processInfo.systemUptime - flyStart
             let end = Self.spot(for: f)
-            if t < Self.go {
+            if t < flightDuration {
                 // 走一条往上拱的弧线，像飞
-                let k = t / Self.go, e = k < 0.5 ? 2 * k * k : 1 - pow(-2 * k + 2, 2) / 2
+                let k = t / flightDuration, e = k < 0.5 ? 2 * k * k : 1 - pow(-2 * k + 2, 2) / 2
                 let far = hypot(end.x - flyFrom.x, end.y - flyFrom.y)
                 dest = NSPoint(x: flyFrom.x + (end.x - flyFrom.x) * e, y: flyFrom.y + (end.y - flyFrom.y) * e + sin(.pi * e) * min(60, far * 0.18))
                 if far > 60 { aim = atan2(end.y - flyFrom.y, end.x - flyFrom.x) - .pi / 2 }
                 busy = true
             } else {
                 dest = end
-                if t > Self.go + Self.stay { flyTo = nil }
+                if t > flightDuration + Self.stay { flyTo = nil }
             }
         } else {
             // 跟着鼠标：慢半拍，像有一根线牵着

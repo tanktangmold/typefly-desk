@@ -1,4 +1,6 @@
 {
+  "无法确认目标。请打开正确的页面或文件，然后再试一次。": "Không thể xác minh mục tiêu. Hãy mở đúng trang hoặc tệp rồi thử lại.",
+ "用 Keynote 打开": "Mở trong Keynote",
  "%@ 的技能": "Cách làm: %@",
  "%@里没找到「%@」这几个字，照框里的原文再找一次…": "Không thấy “%2$@” trong %1$@. Đang tìm lại theo đúng văn bản trong ô…",
  "%@（%lld 秒后自动）": "%@ (tự động sau %lld giây)",
@@ -866,5 +868,9 @@
  "长任务 · 还没做完": "Việc dài · chưa xong",
  "接着做": "Làm tiếp",
  "不要了": "Bỏ",
- "好，上次的长任务不要了。": "Được, bỏ việc dài lần trước."
+ "好，上次的长任务不要了。": "Được, bỏ việc dài lần trước.",
+ "Typefly 指针动画速度": "Tốc độ chuyển động của con trỏ Typefly",
+ "慢速": "Chậm",
+ "快速": "Nhanh",
+ "只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。": "Chỉ thay đổi cách con trỏ Typefly di chuyển đến mục tiêu. Tốc độ con trỏ hệ thống và các bước xác nhận an toàn không thay đổi."
 }

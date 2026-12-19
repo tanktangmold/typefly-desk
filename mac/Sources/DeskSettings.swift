@@ -123,6 +123,7 @@ enum KeyboardApp {
     @Published var voices = 0
     @Published var page = DeskPage.start
     @Published var replyStyle = ReplyStyle.current { didSet { ReplyStyle.current = replyStyle } }
+    @Published var cursorPace = CursorPace.read() { didSet { if cursorPace != oldValue { cursorPace.save() } } }
     @Published var mcpOn = MCPServer.on { didSet { if mcpOn != MCPServer.on { MCPServer.on = mcpOn }; mcpRefresh() } }
     @Published var mcpURL = ""
     @Published var mcpToken = ""
@@ -187,6 +188,7 @@ enum KeyboardApp {
 
     func reload() {
         service = DeskAI.service
+        cursorPace = CursorPace.read()
         connected = ChatGPTAuth.isConnected
         wake = WakeWord.on
         speaks = Speaker.on
@@ -501,6 +503,15 @@ struct DeskSettingsView: View {
             Section {
                 Toggle("登录时打开", isOn: Binding(get: { m.atLogin }, set: { m.login($0) }))
                 LabeledContent("版本") { Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") }
+            }
+            Section {
+                Picker("Typefly 指针动画速度", selection: $m.cursorPace) {
+                    Text("慢速").tag(CursorPace.slow)
+                    Text("标准").tag(CursorPace.standard)
+                    Text("快速").tag(CursorPace.fast)
+                }
+            } footer: {
+                Text("只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。")
             }
         }
         .formStyle(.grouped)

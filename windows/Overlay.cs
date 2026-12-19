@@ -526,16 +526,33 @@ internal sealed class CursorBuddy
         win?.Hide();
     }
 
-    private const double Go = 0.3, Stay = 0.35, Back = 0.3;   // 飞过去、停一下、飞回来（秒）
+    // Only the visible Typefly indicator's outbound flight changes. Do not set
+    // the OS pointer speed, the user's mouse position or any safety/verification timer.
+    private const double StandardFlight = 0.30, Stay = 0.35, Back = 0.30;
+    private const string PaceSetting = "CursorAnimationPace";
+    private double flightDuration = StandardFlight;
+    internal static int PaceIndex(string? saved) => saved switch { "slow" => 0, "fast" => 2, _ => 1 };
+    internal static int SelectedPace => PaceIndex(DeskPrefs.Str(PaceSetting, "standard"));
+    internal static double SecondsForPace(int index) => index switch { 0 => 0.65, 2 => 0.15, _ => StandardFlight };
+    internal static void ChoosePace(int index)
+    {
+        if (index is >= 0 and <= 2)
+            DeskPrefs.Set(PaceSetting, index switch { 0 => "slow", 2 => "fast", _ => "standard" });
+    }
 
-    /// 飞到 to（0.3 秒）：等它到了再做那一步；它停一下自己飞回来
+    /// 按所选速度飞到 to：等它到了再做那一步；它停一下自己飞回来
     public async Task FlyToAsync(Point to, CancellationToken ct)
     {
         if (win == null || !timer.Enabled) return;
+        ct.ThrowIfCancellationRequested();
+        // Snapshot once per flight, never read the registry during animation.
+        // Preserve the existing wait when running with a hidden indicator.
+        var duration = hidden ? StandardFlight : SecondsForPace(SelectedPace);
+        flightDuration = duration;
         fly = to;
         flyStart = Environment.TickCount64;
         dirty = true;
-        await Task.Delay(TimeSpan.FromSeconds(Go + 0.05), ct);
+        await Task.Delay(TimeSpan.FromSeconds(duration + 0.05), ct);
     }
 
     private static Point Lerp(Point a, Point b, double t)
@@ -558,11 +575,11 @@ internal sealed class CursorBuddy
         {
             double t = (Environment.TickCount64 - flyStart) / 1000.0;
             var dest = new Point(f.X - size / 2, f.Y - size / 2);
-            if (t < Go) loc = Lerp(home, dest, t / Go);
-            else if (t < Go + Stay) loc = dest;
-            else if (t < Go + Stay + Back) loc = Lerp(dest, home, (t - Go - Stay) / Back);
+            if (t < flightDuration) loc = Lerp(home, dest, t / flightDuration);
+            else if (t < flightDuration + Stay) loc = dest;
+            else if (t < flightDuration + Stay + Back) loc = Lerp(dest, home, (t - flightDuration - Stay) / Back);
             else fly = null;
-            aim = t < Go ? f : null;
+            aim = t < flightDuration ? f : null;
             dirty = true;
         }
         double cx = loc.X + size / 2.0, cy = loc.Y + size / 2.0;

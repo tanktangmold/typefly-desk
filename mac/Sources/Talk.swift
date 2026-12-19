@@ -291,6 +291,12 @@ enum TalkWords {
         return nil
     }
 
+    /// A partial transcript may only pause, never resume, cancel or execute a task.
+    /// Use a narrow exact allowlist; homophones are only considered after finalization.
+    static func earlyPause(_ text: String) -> Bool {
+        ["stop", "pause", "holdon", "停", "停下", "暂停", "先停", "别动", "停止", "止めて", "ストップ", "待って"].contains(core(text))
+    }
+
     /// 话还没说完的样子：停在「然后」「把」「就是」「嗯」、逗号上
     static func unfinished(_ text: String) -> Bool {
         let s = text.lowercased().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "。.…")))

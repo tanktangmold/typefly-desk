@@ -1,4 +1,6 @@
 {
+  "无法确认目标。请打开正确的页面或文件，然后再试一次。": "Impossible de vérifier la cible. Ouvrez la bonne page ou le bon fichier, puis réessayez.",
+ "用 Keynote 打开": "Ouvrir dans Keynote",
  "%@ 的技能": "Recette : %@",
  "%@里没找到「%@」这几个字，照框里的原文再找一次…": "Dans %@, « %@ » est introuvable. Nouvelle recherche avec le texte exact…",
  "%@（%lld 秒后自动）": "%@ (auto dans %lld s)",
@@ -866,5 +868,9 @@
  "长任务 · 还没做完": "Tâche longue · pas finie",
  "接着做": "Reprendre",
  "不要了": "Abandonner",
- "好，上次的长任务不要了。": "D’accord, la dernière tâche longue est abandonnée."
+ "好，上次的长任务不要了。": "D’accord, la dernière tâche longue est abandonnée.",
+ "Typefly 指针动画速度": "Vitesse d’animation du pointeur Typefly",
+ "慢速": "Lente",
+ "快速": "Rapide",
+ "只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。": "Ce réglage concerne uniquement le déplacement du pointeur Typefly vers sa cible. La vitesse du pointeur du système et les confirmations de sécurité ne changent pas."
 }

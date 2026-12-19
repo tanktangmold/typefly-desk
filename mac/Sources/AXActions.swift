@@ -43,6 +43,15 @@ enum WindowList {
     static func title(_ id: CGWindowID) -> String { info(id)?[kCGWindowName as String] as? String ?? "" }
     static func pid(of id: CGWindowID) -> pid_t? { info(id).flatMap(pid) }
 
+    /// Read one live record instead of querying a potentially different window for
+    /// each field. Missing, hidden and mismatching windows never pass this check.
+    static func postedClickTarget(_ window: CGWindowID) -> PostedClickTarget? {
+        guard let row = Self.info(window), let liveID = Self.id(row), let owner = Self.pid(row),
+              let bounds = Self.frame(of: row) else { return nil }
+        return PostedClickTarget(windowID: liveID, owner: owner,
+                                 onScreen: (row[kCGWindowIsOnscreen as String] as? Bool) ?? false, frame: bounds)
+    }
+
     private static func onScreen() -> [[String: Any]] {
         CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     }
@@ -1426,17 +1435,27 @@ enum AX {
 
     /// 往那个 App 送一下点击（按下、松开）：只送给它，光标不动，别的窗口收不到
     static func postClick(at p: NSPoint, window: TaskWindow) async -> Bool {
+        guard p.x.isFinite, p.y.isFinite else { return false }
         let q = cg(p)
-        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-            guard let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: q, mouseButton: .left) else { return false }
+        func event(_ type: CGEventType) -> CGEvent? {
+            guard let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: q, mouseButton: .left) else { return nil }
             e.setIntegerValueField(.mouseEventClickState, value: 1)
             e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.id))
             e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.id))
             e.setIntegerValueField(.eventSourceUserData, value: AutoClick.marker)
-            e.postToPid(window.pid)
-            if type == .leftMouseDown { try? await Task.sleep(nanoseconds: 70_000_000) }
+            return e
         }
-        return true
+        return await ScopedClickPair.send(down: event(.leftMouseDown), up: event(.leftMouseUp), isCurrent: {
+            AutoClick.allowed && window.pid != getpid()
+                && WindowList.postedClickTarget(window.id)?.accepts(p, window: window.id, owner: window.pid) == true
+        }, hold: {
+            try? await Task.sleep(nanoseconds: 70_000_000)
+        }, post: { event in
+            // The pair is allocated before down; stamp each at dispatch so apps see
+            // the real hold interval rather than two nearly simultaneous timestamps.
+            event.timestamp = DispatchTime.now().uptimeNanoseconds
+            event.postToPid(window.pid)
+        })
     }
 
     /// 往那个 App 送滚轮（平滑地滚一段，约 480 点）：只送给它，光标不动

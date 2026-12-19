@@ -1,4 +1,6 @@
 {
+  "无法确认目标。请打开正确的页面或文件，然后再试一次。": "Das Ziel konnte nicht überprüft werden. Öffnen Sie die richtige Seite oder Datei und versuchen Sie es erneut.",
+ "用 Keynote 打开": "In Keynote öffnen",
  "%@ 的技能": "Rezept: %@",
  "%@里没找到「%@」这几个字，照框里的原文再找一次…": "%@: „%@“ nicht gefunden. Suche erneut mit dem genauen Text…",
  "%@（%lld 秒后自动）": "%@ (automatisch in %lld s)",
@@ -866,5 +868,9 @@
  "长任务 · 还没做完": "Lange Aufgabe · nicht fertig",
  "接着做": "Weitermachen",
  "不要了": "Verwerfen",
- "好，上次的长任务不要了。": "OK, die letzte lange Aufgabe ist verworfen."
+ "好，上次的长任务不要了。": "OK, die letzte lange Aufgabe ist verworfen.",
+ "Typefly 指针动画速度": "Animationsgeschwindigkeit des Typefly-Zeigers",
+ "慢速": "Langsam",
+ "快速": "Schnell",
+ "只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。": "Betrifft nur die Bewegung des Typefly-Zeigers zum Ziel. Die Zeigergeschwindigkeit des Systems und die Sicherheitsabfragen bleiben unverändert."
 }

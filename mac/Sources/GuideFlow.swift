@@ -524,6 +524,9 @@ final class ScreenGuide: NSObject {
             self.notePointing()
             self.panel.stopCountdown()
             self.panel.showHeard(text)
+            if !self.answering && TalkWords.earlyPause(text) {
+                self.pause(byInput: false)
+            }
         }
         talk.onUtterance = { [weak self] in self?.spoken($0) }
         talk.onLevel = { [weak self] level in
@@ -1334,8 +1337,8 @@ final class ScreenGuide: NSObject {
                 if inTask {
                     // 你在任务窗口里点：面板先收起来不挡你（和 Windows 0.6.4 的 StepAside 一样；哪种做法都这样，你在面板里打字时不收）
                     if event.type == .leftMouseDown { panel.stepAside() }
-                    // 全开的「帮我做」：你在窗口里点一下、滚一下不停手（向导不用鼠标，每一下之前都重新读一遍屏幕）；打字才让一让
-                    if acting && !Asked.full {
+                    // A real click or scroll in the selected window takes priority in every mode.
+                    if acting {
                         yieldToYou()
                         return
                     }
@@ -2163,6 +2166,10 @@ final class ScreenGuide: NSObject {
         if shownOutput != nil && !together {
             actions.append(.init(title: String(localized: "一起看"), primary: true) { [weak self] in self?.lookTogether() })
         }
+        if !together, let file = shownOutput, let o = outputs, o.canOpenInKeynote(file),
+           NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iWork.Keynote") != nil {
+            actions.append(.init(title: String(localized: "用 Keynote 打开")) { [weak self] in self?.openPresentationInKeynote(file, from: o) })
+        }
         if canSaveRecipe && !savingRecipe {
             actions.append(.init(title: String(localized: "存成技能"), primary: actions.isEmpty) { [weak self] in self?.saveAsRecipe() })
         }
@@ -2170,6 +2177,25 @@ final class ScreenGuide: NSObject {
             actions.append(.init(title: String(localized: "打开文件夹")) { NSWorkspace.shared.open(o.folder) })
         }
         panel.showCard(text, pill: together ? String(localized: "好了 ✓") : String(localized: "做完了 ✓"), kind: .done, actions: actions, close: true)
+    }
+
+    /// 按下结果卡后，才把刚生成的 PPTX 交给已安装的 Keynote。系统默认打开方式、原文件和其他窗口不变；不执行脚本。
+    private func openPresentationInKeynote(_ file: URL, from results: GuideOutputs) {
+        Task { @MainActor [weak self] in
+            guard let self, self.active, self.finished, self.outputs === results, self.shownOutput == file, !GuideData.isTestCopy else { return }
+            guard results.canOpenInKeynote(file),
+                  let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iWork.Keynote") else {
+                self.showResultCard()
+                NSApp.presentError(CocoaError(.fileReadNoSuchFile))
+                return
+            }
+            do {
+                _ = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+            } catch {
+                // Failed opens must not be reported as successful work or affect a later task's panel.
+                if self.active && self.outputs === results { NSApp.presentError(error) }
+            }
+        }
     }
 
     /// 「帮我做」做完了、成果是个文件（后台查的、先查后填的、要 Excel / 网页 / Word 的）：最后写的那个用它自己的 App 打开给你看
@@ -3096,6 +3122,7 @@ final class ScreenGuide: NSObject {
     private func askAgainInstead(_ step: GuideStep) -> Bool {
         let name = step.targetText ?? ""
         let clicks = [.open, .change, .sensitive].contains(step.kind) && GuideStep.actsOnClick(step.targetKind, name)
+        if (clicks && GuideStep.requiresManualReview(name)) || GuideStep.requiresManualReview(step.choose) { return false }
         if clicks && GuideStep.saidNo(name) {
             return tryAnotherWay(step, "the user said not to do that", "the user said NOT to do this. Finish the rest of the goal without it; if all the rest is done, answer done.",
                                  evenSensitive: true)
@@ -5113,8 +5140,10 @@ final class ScreenGuide: NSObject {
         task = Task { @MainActor [weak self] in
             guard let self else { return }
             for f in self.files { await f.reading?.value }
+            guard !Task.isCancelled, self.active, self.long === l, l.current == k else { return }
             let note = await self.longGoTo(it.page)
-            guard !Task.isCancelled, self.active, self.long === l else { return }
+            guard !Task.isCancelled, self.active, self.long === l, l.current == k else { return }
+            if !it.page.isEmpty && note == nil { self.showLongTargetMissing(k); return }
             let block = self.files.isEmpty && self.folders.isEmpty ? "" : Attachments.forAI(self.files, folders: self.folders)
             self.goal = LongTask.itemGoal(l, k, files: block)
             self.history = note.map { [$0] } ?? []
@@ -5133,8 +5162,43 @@ final class ScreenGuide: NSObject {
             self.finished = false
             self.resetLooks()
             self.resetScrolling()
-            self.later(0.3) { [weak self] in self?.lookAgain() }
+            // For a pinned target, start from the verified window now, not a stale delayed callback.
+            if !it.page.isEmpty { self.lookAgain() }
+            else { self.later(0.3) { [weak self] in
+                guard let self, self.active, self.long === l, l.current == k, l.items[k].open else { return }
+                self.lookAgain()
+            } }
         }
+    }
+
+    /// 找不到指定目标就停在这一步。不把“换个办法”交给模型，否则可能在上一扇窗口继续。
+    private func showLongTargetMissing(_ k: Int) {
+        guard active, let l = long, l.current == k, l.items.indices.contains(k) else { return }
+        l.items[k].stuck = true
+        l.save()
+        // Do not leave the preceding item's goal armed for a keyboard "next" or a stale auto timer.
+        goal = ""
+        panel.stopCountdown()
+        current = nil
+        pendingFill = nil
+        clearPoint()
+        buddy.state = .idle
+        panel.setRun(canPause: false, step: 0, max: 0)
+        let tag = l.items[k].page
+        let message = String(localized: "第 \(k + 1)/\(l.items.count) 条卡住了：")
+            + String(localized: "无法确认目标。请打开正确的页面或文件，然后再试一次。") + "\n" + tag
+        panel.showCard(message, pill: String(localized: "这一条卡住了"), actions: [
+            GuidePanel.CardAction(title: String(localized: "再试一次"), primary: true) { [weak self] in
+                guard let self, self.active, self.long === l, l.current == k else { return }
+                self.runLongItem(k)
+            },
+            GuidePanel.CardAction(title: String(localized: "跳过这条")) { [weak self] in
+                guard let self, self.active, self.long === l, l.current == k else { return }
+                self.skipLongItem()
+            },
+        ])
+        if panel.collapsed { panel.expand(byUser: false) }
+        Self.onStoppedForTest?()
     }
 
     /// 要上传的文件还没放进来：请你拖进来（或点 📎），再点「继续」（用原来的放入文件、上传的路）
@@ -5174,12 +5238,16 @@ final class ScreenGuide: NSObject {
         guideLog.notice("long task: item \(k + 1) done (\(l.doneCount)/\(l.items.count))")
         let window = taskWindow
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            if let lbl = await self.longNote(window: window), l.items[k].page.isEmpty { l.items[k].page = lbl.tag; l.save() }
-            guard self.active, self.long === l else { return }
+            guard let self, self.active, self.long === l, l.current == k else { return }
+            let lbl = await self.longNote(window: window)
+            guard self.active, self.long === l, l.current == k else { return }
+            if let lbl, l.items[k].page.isEmpty { l.items[k].page = lbl.tag; l.save() }
             if let next = l.firstOpen {
                 self.panel.showBusy(String(localized: "✓ 第 \(k + 1)/\(l.items.count) 条做好了，接着做第 \(next + 1) 条…"))
-                self.later(0.5) { [weak self] in self?.runLongItem(next) }
+                self.later(0.5) { [weak self] in
+                    guard let self, self.active, self.long === l, l.current == k, l.firstOpen == next else { return }
+                    self.runLongItem(next)
+                }
             } else {
                 self.finishLong()
             }
@@ -5270,13 +5338,14 @@ final class ScreenGuide: NSObject {
     /// 记下（或更新）任务窗口现在这一页的编号和看到哪。新的网址 / 文件 / 窗口给一个新编号（页面2、文件1…，最多 20 个）
     @MainActor @discardableResult
     private func longNote(window: TaskWindow?, knownURL: String? = nil, spot: Bool = true) async -> LongLabel? {
-        guard let l = long, let w = window else { return nil }
-        let env = LongEnv.real
+        guard active, !Task.isCancelled, let l = long, let w = window else { return nil }
+        let k0 = l.current, env = LongEnv.real
         let (u0, title, path) = await AX.run { (env.url(w), env.title(w), env.path(w)) }
+        guard active, !Task.isCancelled, long === l, l.current == k0 else { return nil }
         let url = u0 ?? knownURL ?? ""
         var i = l.labels.firstIndex { ($0.kind == "page" && LongPages.sameURL($0.url, url))
             || ($0.kind == "file" && path != nil && ($0.path as NSString).standardizingPath == (path! as NSString).standardizingPath) }
-        if i == nil, url.isEmpty, path == nil { i = l.labels.firstIndex { $0.kind == "window" && $0.title == title && $0.pid == w.pid } }
+        if i == nil, url.isEmpty, path == nil { i = l.labels.firstIndex { $0.kind == "window" && $0.window == w.id && $0.title == title && $0.pid == w.pid } }
         if i == nil {
             guard l.labels.count < 20 else { return nil }
             var lbl = LongLabel()
@@ -5301,56 +5370,64 @@ final class ScreenGuide: NSObject {
     /// 回到这一条说的页面（页面2 / 文件1）：先记下现在这一页看到哪；按网址、标题、路径在开着的标签、窗口里找（你挪过、关过都算），
     /// 找到了换过去、拿到它那个 App 的最前面，滚回上次看到的那行字；关掉了就重新打开。返回给 AI 的一句（nil：没换）
     @MainActor private func longGoTo(_ tag: String) async -> String? {
-        guard let l = long, !tag.isEmpty, let lbl = l.label(tag) else { return nil }
+        guard active, !Task.isCancelled, let l = long, !tag.isEmpty, let lbl = l.label(tag) else { return nil }
+        let k = l.current
+        func valid() -> Bool { active && !Task.isCancelled && long === l && l.current == k }
         await longNote(window: taskWindow)
-        let env = LongEnv.real
-        let cur = taskWindow
+        guard valid() else { return nil }
+        let env = LongEnv.real, cur = taskWindow
         let mv = await AX.run { LongPages.move(to: lbl, current: cur, env: env) }
-        var how = ""
+        guard valid() else { return nil }
+        Self.onLongMoveForTest?(mv, lbl.tag)
+        // Switching by title or asking the OS to open something is not proof of its identity.
+        var hint: TaskWindow?, searchAll = false, raise = false
+        let how: String
         switch mv {
         case .stay:
-            how = "it is the page in front of the guide now"
-        case .window(let w, let raise):
-            if raise { await AX.run { env.raise(w) } }
-            switchTask(to: w, why: "back to \(lbl.tag)")
-            knownWindows = WindowList.ids(of: w.pid)
-            how = "found it in another window"
+            hint = cur; how = "already on the verified target"
+        case .window(let w, let up):
+            hint = w; raise = up; how = "found the verified window"
         case .tab(let w, _):
-            switchTask(to: w, why: "back to \(lbl.tag) (tab)")
-            knownWindows = WindowList.ids(of: w.pid)
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            how = "switched to its tab"
+            hint = w; how = "switched to its verified tab"
         case .reopen(let s):
             if lbl.kind == "page" {
-                let ok = await openPage(s)
-                how = ok ? "it had been closed, the guide opened it again" : "it had been closed and could not be opened again: use open_page \(s)"
+                guard await openPage(s), valid() else { return nil }
             } else {
-                NSWorkspace.shared.open(URL(fileURLWithPath: s))
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if let w = await AX.run({ env.windows().first { LongPages.matches(lbl, $0, env: env) } }) {
-                    switchTask(to: w, why: "reopened \(lbl.tag)")
-                    knownWindows = WindowList.ids(of: w.pid)
-                }
-                how = "it had been closed, the guide opened the file again"
+                guard NSWorkspace.shared.open(URL(fileURLWithPath: s)) else { return nil }
             }
+            hint = taskWindow; searchAll = true; how = "reopened and verified the target"
         case .none:
-            how = "the guide could not find it; find it on screen or open it"
+            return nil
         }
-        Self.onLongMoveForTest?(mv, lbl.tag)
-        // 回到上次看到的地方：那行字滚进来；找不到那行字就按滚到的百分比
-        var spot = ""
-        if mv != .none, let w = taskWindow {
-            let anchor = lbl.anchor, frac = lbl.fraction
-            let back = await AX.run { () -> String in
-                if !anchor.isEmpty && env.reveal(w, anchor) { return "scrolled back to \"\(anchor.prefix(60))\"" }
-                if frac >= 0 && env.scrollTo(w, frac) { return "scrolled back to where it was" }
-                return ""
+        let preferred = hint, search = searchAll
+        var found: TaskWindow?
+        for attempt in 0..<(mv == .stay ? 1 : 8) {
+            guard valid() else { return nil }
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 200_000_000); guard valid() else { return nil } }
+            found = await AX.run {
+                if let w = preferred, LongPages.matches(lbl, w, env: env) { return w }
+                return search ? env.windows().first(where: { LongPages.matches(lbl, $0, env: env) }) : nil
             }
-            spot = back
-            if lbl.listPage > 0 { spot += (spot.isEmpty ? "" : "; ") + "it was on list page \(lbl.listPage): go back to that page if the list shows another" }
-            if !lbl.expanded.isEmpty { spot += (spot.isEmpty ? "" : "; ") + "these parts were open: " + lbl.expanded.joined(separator: ", ") }
+            if found != nil { break }
         }
-        guideLog.notice("long task: back to \(lbl.tag, privacy: .public) (\(how, privacy: .public))")
+        guard valid(), let w = found else { return nil }
+        if raise { await AX.run { env.raise(w) }; guard valid() else { return nil } }
+        if taskWindow != w {
+            switchTask(to: w, why: "verified long-task target")
+            knownWindows = WindowList.ids(of: w.pid)
+        }
+        // Re-check in the same AX operation as the scroll, and again before handing off to AI.
+        let back = await AX.run { () -> String? in
+            guard LongPages.matches(lbl, w, env: env) else { return nil }
+            if !lbl.anchor.isEmpty && env.reveal(w, lbl.anchor) { return "scrolled back to \"\(lbl.anchor.prefix(60))\"" }
+            if lbl.fraction >= 0 && env.scrollTo(w, lbl.fraction) { return "scrolled back to where it was" }
+            return ""
+        }
+        guard valid(), taskWindow == w, var spot = back, await AX.run({ LongPages.matches(lbl, w, env: env) }),
+              valid(), taskWindow == w else { return nil }
+        if lbl.listPage > 0 { spot += (spot.isEmpty ? "" : "; ") + "it was on list page \(lbl.listPage): go back to that page if the list shows another" }
+        if !lbl.expanded.isEmpty { spot += (spot.isEmpty ? "" : "; ") + "these parts were open: " + lbl.expanded.joined(separator: ", ") }
+        guideLog.notice("long task: verified \(lbl.tag, privacy: .public)")
         return "The guide went back to \(lbl.forAI): \(how)" + (spot.isEmpty ? "." : "; \(spot).")
     }
 
@@ -6847,7 +6924,10 @@ struct GuideStep {
     }
 
     /// 有危险的词。英文按整个词比（buyer 里的 buy、information 里的 format 不算），中文日文按字比
+    static func requiresManualReview(_ text: String) -> Bool { contains(text, Asked.irreversibleWords) }
+
     static func isRisky(_ text: String) -> Bool {
+        if requiresManualReview(text) { return true }
         if Asked.full {
             if contains(text, Array(Asked.noWords)) { return true }
             return contains(text, Asked.hardWords) && !contains(text, Asked.justLooking)

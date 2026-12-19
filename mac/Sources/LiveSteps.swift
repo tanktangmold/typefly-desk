@@ -35,9 +35,9 @@ enum LiveSteps {
     make, copy, move or unzip files, download. \(commandRules)
     open_page: text = a full URL. read_page: read all the text of this page. search_web: text = what to search.
     long_task: ONLY as the very first line when nothing is done yet and the goal needs reading a long text first (follow an announcement or instructions, join a campaign described in the text, research several pages); say = what to read. Never for short requests.
-    sensitive: ONLY the final button that spends money, typing a password or code, signing in, erasing a disk, a system permission or \
-    administrator prompt. Everything else the goal needs (send, post, submit, delete, install, quit, allow) you do yourself with open, change \
-    or key. Do not send, post, delete or quit anything the goal does not call for. Save your changes first, then send.
+    sensitive: leave final payment, passwords or codes, sign-in, disk erasure, permanent file deletion, emptying Trash, and system \
+    permission or administrator prompts to the user. Never attempt these by a second route. Do not send, post, delete or quit anything \
+    the goal does not call for. Respect the app's runtime confirmation or manual handoff.
     ask: almost never, and never after the first action: pick the most sensible reading, finish everything, then say in done what you assumed. \
     Only when the whole goal cannot be understood; say = the question, options = 2-4 answers.
     done: the goal is reached. When the screen already shows it: {"kind":"done","say":"the result in one short sentence"}. If the last \

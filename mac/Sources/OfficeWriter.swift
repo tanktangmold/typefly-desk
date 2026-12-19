@@ -46,7 +46,7 @@ extension OfficeFiles {
     private static let relsNS = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
     private static let relType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
 
-    /// 16:9 的 PPT：第一页标题大一点；每页一个标题框、一个要点框（PowerPoint、Keynote 都打得开）
+    /// 16:9 的 PPT：封面、两条短要点并排、其余保留单栏。文字是可编辑的 DrawingML，而不是截屏。
     static func pptx(_ lines: [String], title: String) -> Data {
         let slides = slides(from: lines, fallbackTitle: title)
         var types = xmlHead + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
@@ -110,15 +110,38 @@ extension OfficeFiles {
     private static func slideXML(_ s: Slide, first: Bool) -> String {
         let all = s.title + s.bullets.joined()
         let lang = lang(all)
-        var x = xmlHead + "<p:sld \(nsP)><p:cSld><p:spTree>\(groupProps)"
-        // 标题：第一页大一点、放中间；别的页在上面
-        let ty = first && s.bullets.isEmpty ? 2_400_000 : 420_000
-        let tsz = first ? 4000 : 3200
+        let cover = first && s.bullets.isEmpty
+        let pair = s.bullets.count == 2 && s.bullets.allSatisfy { $0.count <= 80 }
+        var x = xmlHead + "<p:sld \(nsP)><p:cSld>"
+        if cover {
+            x += "<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"182B40\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"
+        }
+        x += "<p:spTree>\(groupProps)"
+        let ty = cover ? 2_100_000 : 420_000
+        let th = cover ? 2_500_000 : 1_000_000
+        let anchor = cover ? "ctr" : "b"
+        let tsz = cover ? 4400 : (first ? 4000 : 3200)
+        let titleColor = cover ? "<a:srgbClr val=\"FFFFFF\"/>" : "<a:schemeClr val=\"tx2\"/>"
         x += "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>"
-            + "<p:spPr><a:xfrm><a:off x=\"609600\" y=\"\(ty)\"/><a:ext cx=\"10972800\" cy=\"1000000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>"
-            + "<p:txBody><a:bodyPr wrap=\"square\" anchor=\"b\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p>"
-            + "<a:r><a:rPr lang=\"\(lang)\" sz=\"\(tsz)\" b=\"1\"><a:solidFill><a:schemeClr val=\"tx2\"/></a:solidFill></a:rPr><a:t>\(esc(s.title))</a:t></a:r></a:p></p:txBody></p:sp>"
-        if !s.bullets.isEmpty {
+            + "<p:spPr><a:xfrm><a:off x=\"609600\" y=\"\(ty)\"/><a:ext cx=\"10972800\" cy=\"\(th)\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>"
+            + "<p:txBody><a:bodyPr wrap=\"square\" anchor=\"\(anchor)\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p>"
+            + "<a:r><a:rPr lang=\"\(lang)\" sz=\"\(tsz)\" b=\"1\"><a:solidFill>\(titleColor)</a:solidFill></a:rPr><a:t>\(esc(s.title))</a:t></a:r></a:p></p:txBody></p:sp>"
+        if cover {
+            x += "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Cover accent\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"
+                + "<p:spPr><a:xfrm><a:off x=\"700000\" y=\"1930000\"/><a:ext cx=\"850000\" cy=\"72000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>"
+                + "<a:solidFill><a:srgbClr val=\"84DBC7\"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"
+        } else if pair {
+            // 独立形状：在 Keynote / PowerPoint 中可分别选中、移动和改字；不重新编排用户的两点。
+            for (i, text) in s.bullets.enumerated() {
+                let left = 609_600 + i * 5_638_800
+                let fill = i == 0 ? "E5F3EE" : "EBEFF7"
+                x += "<p:sp><p:nvSpPr><p:cNvPr id=\"\(i + 3)\" name=\"Point \(i + 1)\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"
+                    + "<p:spPr><a:xfrm><a:off x=\"\(left)\" y=\"1900000\"/><a:ext cx=\"5334000\" cy=\"3750000\"/></a:xfrm><a:prstGeom prst=\"roundRect\"><a:avLst/></a:prstGeom>"
+                    + "<a:solidFill><a:srgbClr val=\"\(fill)\"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr>"
+                    + "<p:txBody><a:bodyPr wrap=\"square\" anchor=\"ctr\" lIns=\"300000\" rIns=\"300000\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p>"
+                    + "<a:r><a:rPr lang=\"\(Self.lang(text))\" sz=\"2400\"><a:solidFill><a:srgbClr val=\"20374A\"/></a:solidFill></a:rPr><a:t>\(esc(text))</a:t></a:r></a:p></p:txBody></p:sp>"
+            }
+        } else if !s.bullets.isEmpty {
             x += "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Content\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>"
                 + "<p:spPr><a:xfrm><a:off x=\"609600\" y=\"\(ty + 1_150_000)\"/><a:ext cx=\"10972800\" cy=\"4900000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>"
                 + "<p:txBody><a:bodyPr wrap=\"square\" anchor=\"t\"><a:normAutofit/></a:bodyPr><a:lstStyle/>"

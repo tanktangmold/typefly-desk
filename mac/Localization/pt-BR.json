@@ -1,4 +1,6 @@
 {
+  "无法确认目标。请打开正确的页面或文件，然后再试一次。": "Não foi possível verificar o destino. Abra a página ou o arquivo correto e tente novamente.",
+ "用 Keynote 打开": "Abrir no Keynote",
  "%@ 的技能": "Como fazer: %@",
  "%@里没找到「%@」这几个字，照框里的原文再找一次…": "Não encontrei “%2$@” em %1$@. Procurando de novo com o texto exato…",
  "%@（%lld 秒后自动）": "%@ (automático em %lld s)",
@@ -866,5 +868,9 @@
  "长任务 · 还没做完": "Tarefa longa · não concluída",
  "接着做": "Continuar",
  "不要了": "Descartar",
- "好，上次的长任务不要了。": "OK, a última tarefa longa foi descartada."
+ "好，上次的长任务不要了。": "OK, a última tarefa longa foi descartada.",
+ "Typefly 指针动画速度": "Velocidade da animação do ponteiro do Typefly",
+ "慢速": "Lenta",
+ "快速": "Rápida",
+ "只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。": "Altera apenas o movimento do ponteiro do Typefly até o destino. A velocidade do ponteiro do sistema e as confirmações de segurança não mudam."
 }

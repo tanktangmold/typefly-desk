@@ -56,7 +56,9 @@ internal sealed partial class Guide
         {
             foreach (var f in given)
                 l.Labels.Add(new LongLabel { Kind = "file", N = l.Labels.Count(x => x.Kind == "file") + 1, Name = f.Name, Path = f.Path });
-            var page = w == IntPtr.Zero ? null : await LongNote(w);
+            var page = w == IntPtr.Zero ? null : await LongNote(w, ct: ct);
+            ct.ThrowIfCancellationRequested();
+            if (!Active || longTask != l) return;
             var named = page == null ? "" : page.Name.Length == 0 ? page.Title : page.Name;
             var g = await LongGather.GatherAsync(w, named.Length == 0 ? title : named, given, goalShown, ct);
             ct.ThrowIfCancellationRequested();
@@ -190,9 +192,10 @@ internal sealed partial class Guide
             foreach (var f in files.ToList())
                 if (f.Reading is { } reading) await reading;
             ct.ThrowIfCancellationRequested();
-            var note = await LongGoTo(it.Page);
+            var note = await LongGoTo(it.Page, ct);
             ct.ThrowIfCancellationRequested();
-            if (!Active || longTask != l) return;
+            if (!Active || longTask != l || l.Current != k) return;
+            if (it.Page.Length > 0 && note == null) { ShowLongTargetMissing(k); return; }
             var block = files.Count == 0 && folders.Count == 0 ? "" : Attachments.ForAi(files, folders);
             goal = LongTask.ItemGoal(l, k, block, it.Upload.Length > 0 ? files.Select(f => f.Path).ToList() : null);
             history.Clear();
@@ -212,7 +215,8 @@ internal sealed partial class Guide
             confirmingPlan = awaitingPlan = false;
             finished = false;
             pausedTask = null;
-            Later(0.3, LookAgain);
+            if (it.Page.Length > 0) LookAgain();
+            else Later(0.3, () => { if (Active && longTask == l && l.Current == k && it.Open) LookAgain(); });
         }
         catch (OperationCanceledException) { }
         catch (Exception e)
@@ -220,6 +224,29 @@ internal sealed partial class Guide
             if (!Active || longTask != l) return;
             ShowError(e);
         }
+    }
+
+    private void ShowLongTargetMissing(int k)
+    {
+        if (!Active || longTask is not { } l || l.Current != k) return;
+        l.Items[k].Stuck = true;
+        l.Save();
+        goal = "";
+        queued.Clear();
+        panel.StopCountdown();
+        current = null;
+        ClearPoint();
+        buddy.State = CursorBuddy.Mood.Idle;
+        panel.SetRun(false, 0, 0);
+        panel.Quiet = false;
+        string message = L.F("第 {0}/{1} 条卡住了：", k + 1, l.Items.Count) + L.T("无法确认目标。请打开正确的页面或文件，然后再试一次。") + "\n" + l.Items[k].Page;
+        panel.ShowCard(message, L.T("这一条卡住了"), new (string, bool, Action)[]
+        {
+            (L.T("再试一次"), true, () => { if (Active && longTask == l && l.Current == k) RunLongItem(k); }),
+            (L.T("跳过这条"), false, () => { if (Active && longTask == l && l.Current == k) SkipLongItem(); }),
+        });
+        if (panel.Collapsed) panel.Expand(false);
+        Waiting?.Invoke(panel.CurrentMessage);
     }
 
     /// 要上传的文件还没放进来：请你拖进来（或点 📎），再点「继续」（用原来的放入文件、上传的路）
@@ -265,15 +292,17 @@ internal sealed partial class Guide
     {
         try
         {
-            if (await LongNote(taskWindow) is { } lbl && l.Items[k].Page.Length == 0) { l.Items[k].Page = lbl.Tag; l.Save(); }
+            var lbl = await LongNote(taskWindow);
+            if (!Active || longTask != l || l.Current != k) return;
+            if (lbl != null && l.Items[k].Page.Length == 0) { l.Items[k].Page = lbl.Tag; l.Save(); }
         }
         catch (Exception e) { Log.Write($"长任务：记页面出错 {e.GetType().Name}"); }
-        if (!Active || longTask != l) return;
+        if (!Active || longTask != l || l.Current != k) return;
         int next = l.FirstOpen;
         if (next >= 0)
         {
             panel.ShowBusy(L.F("✓ 第 {0}/{1} 条做好了，接着做第 {2} 条…", k + 1, l.Items.Count, next + 1));
-            Later(0.5, () => RunLongItem(next));
+            Later(0.5, () => { if (Active && longTask == l && l.Current == k && l.FirstOpen == next) RunLongItem(next); });
         }
         else FinishLong();
     }
@@ -373,9 +402,11 @@ internal sealed partial class Guide
     }
 
     /// 记下（或更新）任务窗口现在这一页的编号和看到哪。新的网址 / 文件 / 窗口给一个新编号（页面2、文件1…，最多 20 个）
-    private async Task<LongLabel?> LongNote(IntPtr w, string? knownUrl = null, bool spot = true)
+    private async Task<LongLabel?> LongNote(IntPtr w, string? knownUrl = null, bool spot = true, CancellationToken ct = default)
     {
-        if (longTask is not { } l || w == IntPtr.Zero) return null;
+        if (!Active || ct.IsCancellationRequested || longTask is not { } l || w == IntPtr.Zero) return null;
+        int k = l.Current;
+        bool Valid() => Active && !ct.IsCancellationRequested && longTask == l && l.Current == k;
         var env = LongEnv.Real;
         string url, title, path;
         try
@@ -386,13 +417,15 @@ internal sealed partial class Guide
         }
         catch (Exception e) { Log.Write($"长任务：读不到这一页是哪 {e.GetType().Name}"); return null; }
         if (url.Length == 0) url = knownUrl ?? "";
-        if (longTask != l) return null;
+        if (!Valid()) return null;
         LongLabel? lbl = null;
         if (url.Length > 0) lbl = l.Labels.FirstOrDefault(x => x.Kind == "page" && LongPages.SameUrl(x.Url, url));
         if (lbl == null)
             foreach (var x in l.Labels.Where(x => x.Kind == "file"))
                 if (await LongPages.MatchesAsync(x, w, env)) { lbl = x; break; }
-        if (lbl == null && url.Length == 0) lbl = l.Labels.FirstOrDefault(x => x.Kind == "window" && x.Title == title && x.Pid == env.Pid(w));
+        if (!Valid()) return null;
+        if (lbl == null && url.Length == 0 && path.Length == 0)
+            lbl = l.Labels.FirstOrDefault(x => x.Kind == "window" && x.Window == (long)w && x.Title == title && x.Pid == env.Pid(w));
         if (lbl == null)
         {
             if (l.Labels.Count >= 20) return null;
@@ -408,6 +441,7 @@ internal sealed partial class Guide
         {
             double fraction = -1;
             try { fraction = await env.Fraction(w); } catch { }
+            if (!Valid() || w != taskWindow) return null;
             int top = FakeWindowsForTest ? 0 : Native.VisibleBounds(w).Top;
             LongPages.Spot(lbl, lastItems.Where(i => i.Window == w || i.Window == IntPtr.Zero).ToList(), top, url, fraction);
         }
@@ -416,7 +450,7 @@ internal sealed partial class Guide
     }
 
     /// 开一个网页（回到关掉了的页面）：有扩展就在任务窗口里开标签页，没有就在向导自己的浏览器窗口里开（都不抢前台）
-    private async Task<bool> LongOpenPage(string url)
+    private async Task<bool> LongOpenPage(string url, CancellationToken ct)
     {
         if (OpenPageForTest is { } fake)
         {
@@ -425,74 +459,80 @@ internal sealed partial class Guide
             SwitchTask(w);
             return true;
         }
-        if (Web.Trial && await Web.TabForWindowAsync(taskWindow) is long near) return await Web.OpenTabAsync(url, near);
-        bool ok = await OpenOwnWindowAsync(url, taskWindow);
-        if (ok) await Task.Delay(1500);
-        return ok;
+        if (Web.Trial && await Web.TabForWindowAsync(taskWindow) is long near)
+        {
+            ct.ThrowIfCancellationRequested();
+            return await Web.OpenTabAsync(url, near);
+        }
+        ct.ThrowIfCancellationRequested();
+        return await OpenOwnWindowAsync(url, taskWindow, ct);
     }
 
     /// 回到这一条说的页面（页面2 / 文件1）：先记下现在这一页看到哪；按网址、标题、路径在开着的标签、窗口里找（你挪过、关过都算），
     /// 找到了换过去（不抢你正在用的窗口），滚回上次看到的那行字；关掉了就重新打开。返回给 AI 的一句（null：没换）
-    private async Task<string?> LongGoTo(string tag)
+    private async Task<string?> LongGoTo(string tag, CancellationToken ct)
     {
-        if (longTask is not { } l || tag.Length == 0 || l.Label(tag) is not { } lbl) return null;
-        await LongNote(taskWindow);
+        if (!Active || longTask is not { } l || tag.Length == 0 || l.Label(tag) is not { } stored) return null;
+        var lbl = stored.Snapshot(); // Snapshot the old spot before noting the current window.
+        int k = l.Current;
+        bool Valid() => !ct.IsCancellationRequested && Active && longTask == l && l.Current == k;
+        await LongNote(taskWindow, ct: ct);
+        if (!Valid()) return null;
         var env = LongEnv.Real;
         LongMove mv;
-        try { mv = await LongPages.MoveAsync(lbl, taskWindow, env); }
-        catch (Exception e) { Log.Write($"长任务：找页面出错 {e.GetType().Name}"); mv = LongMove.None; }
+        try { mv = await LongPages.MoveAsync(lbl, taskWindow, env, ct); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e) { Log.Write($"长任务：找页面出错 {e.GetType().Name}"); return null; }
+        if (!Valid()) return null;
+        OnLongMoveForTest?.Invoke(mv, lbl.Tag);
         string how;
+        IntPtr hint;
+        bool search = false;
         switch (mv.Kind)
         {
-            case "stay":
-                how = "it is the page in front of the guide now";
-                break;
-            case "window":
-                if (mv.Raise) env.Raise(mv.Window);
-                SwitchTask(mv.Window);
-                how = "found it in another window";
-                break;
-            case "tab":
-                SwitchTask(mv.Window);
-                await Task.Delay(FakeWindowsForTest ? 20 : 600);
-                how = "switched to its tab";
-                break;
+            case "stay": hint = taskWindow; how = "already on the verified target"; break;
+            case "window": hint = mv.Window; how = "found the verified window"; break;
+            case "tab": hint = mv.Window; how = "switched to its verified tab"; break;
             case "reopen" when lbl.Kind == "page":
-                how = await LongOpenPage(mv.What) ? "it had been closed, the guide opened it again"
-                                                   : $"it had been closed and could not be opened again: use open_page {mv.What}";
-                break;
+                if (!await LongOpenPage(mv.What, ct) || !Valid()) return null;
+                hint = taskWindow; search = true; how = "reopened and verified the page"; break;
             case "reopen":
-                // 测试用的那份不真的打开（不在你的电脑上开 Excel、Word）
-                if (Log.IsTestCopy) Log.Write("长任务：重新打开文件（测试：不真的打开）");
-                else
+                if (!Log.IsTestCopy)
                 {
                     try { Process.Start(new ProcessStartInfo(mv.What) { UseShellExecute = true }); }
-                    catch (Exception e) { Log.Write($"长任务：文件打不开 {e.GetType().Name}"); }
-                    await Task.Delay(1500);
+                    catch (Exception e) { Log.Write($"长任务：文件打不开 {e.GetType().Name}"); return null; }
                 }
-                foreach (var w in env.Windows())
-                    if (await LongPages.MatchesAsync(lbl, w, env)) { SwitchTask(w); break; }
-                how = "it had been closed, the guide opened the file again";
-                break;
-            default:
-                how = "the guide could not find it; find it on screen or open it";
-                break;
+                hint = taskWindow; search = true; how = "reopened and verified the file"; break;
+            default: return null;
         }
-        OnLongMoveForTest?.Invoke(mv, lbl.Tag);
-        // 回到上次看到的地方：那行字滚进来；找不到那行字就按滚到的百分比
-        var spot = "";
-        if (mv.Kind != "none" && taskWindow != IntPtr.Zero)
+        IntPtr w = IntPtr.Zero;
+        for (int i = 0; i < (mv.Kind == "stay" ? 1 : 8) && w == IntPtr.Zero; i++)
         {
-            try
+            if (!Valid()) return null;
+            if (i > 0) await Task.Delay(FakeWindowsForTest ? 10 : 200, ct);
+            var candidates = search ? new[] { hint }.Concat(env.Windows()).Distinct() : new[] { hint };
+            foreach (var candidate in candidates)
             {
-                if (lbl.Anchor.Length > 0 && await env.Reveal(taskWindow, lbl.Anchor)) spot = $"scrolled back to \"{LongJson.Cut(lbl.Anchor, 60)}\"";
-                else if (lbl.Fraction >= 0 && await env.ScrollTo(taskWindow, lbl.Fraction)) spot = "scrolled back to where it was";
+                if (!Valid()) return null;
+                if (candidate != IntPtr.Zero && await LongPages.MatchesAsync(lbl, candidate, env)) { w = candidate; break; }
             }
-            catch (Exception e) { Log.Write($"长任务：滚不回去 {e.GetType().Name}"); }
-            if (lbl.ListPage > 0) spot += (spot.Length == 0 ? "" : "; ") + $"it was on list page {lbl.ListPage}: go back to that page if the list shows another";
-            if (lbl.Expanded.Count > 0) spot += (spot.Length == 0 ? "" : "; ") + "these parts were open: " + string.Join(", ", lbl.Expanded);
         }
-        Log.Write($"长任务：回到 {lbl.Tag}（{how}）");
+        if (!Valid() || w == IntPtr.Zero) return null;
+        if (mv.Raise) env.Raise(w);
+        if (taskWindow != w) SwitchTask(w);
+        async Task<bool> OnTarget() => Valid() && taskWindow == w && await LongPages.MatchesAsync(lbl, w, env) && Valid() && taskWindow == w;
+        if (!await OnTarget()) return null;
+        var spot = "";
+        try
+        {
+            if (lbl.Anchor.Length > 0 && await env.Reveal(w, lbl.Anchor)) spot = $"scrolled back to \"{LongJson.Cut(lbl.Anchor, 60)}\"";
+            else if (lbl.Fraction >= 0 && await OnTarget() && await env.ScrollTo(w, lbl.Fraction)) spot = "scrolled back to where it was";
+        }
+        catch (Exception e) { Log.Write($"长任务：滚不回去 {e.GetType().Name}"); }
+        if (!await OnTarget()) return null;
+        if (lbl.ListPage > 0) spot += (spot.Length == 0 ? "" : "; ") + $"it was on list page {lbl.ListPage}: go back to that page if the list shows another";
+        if (lbl.Expanded.Count > 0) spot += (spot.Length == 0 ? "" : "; ") + "these parts were open: " + string.Join(", ", lbl.Expanded);
+        Log.Write($"长任务：已核实 {lbl.Tag}");
         return $"The guide went back to {lbl.ForAi}: {how}" + (spot.Length == 0 ? "." : $"; {spot}.");
     }
 }

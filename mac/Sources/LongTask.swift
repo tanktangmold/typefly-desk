@@ -41,7 +41,7 @@ struct LongLabel: Equatable {
     init(_ o: [String: Any]) {
         func s(_ k: String) -> String { (o[k] as? String) ?? "" }
         kind = s("kind").isEmpty ? "page" : s("kind"); n = (o["n"] as? Int) ?? 1; name = s("name"); url = s("url"); path = s("path")
-        title = s("title"); window = UInt32((o["window"] as? Int) ?? 0); pid = Int32((o["pid"] as? Int) ?? 0); anchor = s("anchor")
+        title = s("title"); window = UInt32(exactly: (o["window"] as? Int) ?? 0) ?? 0; pid = Int32(exactly: (o["pid"] as? Int) ?? 0) ?? 0; anchor = s("anchor")
         fraction = (o["fraction"] as? Double) ?? -1; listPage = (o["listPage"] as? Int) ?? 0
         expanded = ((o["expanded"] as? [Any]) ?? []).compactMap { $0 as? String }
     }
@@ -115,18 +115,28 @@ final class LongTaskState {
         values.append([name, v])
     }
     func label(_ tag: String) -> LongLabel? {
-        guard let n = LongTask.number(in: tag) else { return nil }
-        let kind = tag.contains("文件") || tag.lowercased().contains("file") ? "file" : tag.contains("窗口") ? "window" : "page"
-        return labels.first { $0.n == n && $0.kind == kind } ?? labels.first { $0.n == n }
+        let text = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let pattern = #"^(页面|頁面|文件|窗口|視窗|page|file|window)?\s*#?\s*([1-9][0-9]*)$"#
+        guard let m = try? NSRegularExpression(pattern: pattern).firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let digits = Range(m.range(at: 2), in: text), let n = Int(text[digits]) else { return nil }
+        let kinds = ["页面":"page", "頁面":"page", "page":"page", "文件":"file", "file":"file", "窗口":"window", "視窗":"window", "window":"window"]
+        let kind = Range(m.range(at: 1), in: text).flatMap { kinds[String(text[$0])] }
+        // Kinds are numbered independently. A legacy bare number is safe only if unique.
+        let hits = labels.filter { $0.n == n && (kind == nil || $0.kind == kind) }
+        return hits.count == 1 ? hits[0] : nil
     }
 
     func save() {
+        let savedAt = Date()
         let o: [String: Any] = [
             "goal": goal, "source": source, "sourceChars": sourceChars, "origin": origin, "summary": summary,
             "items": items.map { $0.json() }, "labels": labels.map { $0.json() }, "values": values,
-            "current": current, "started": started, "mode": mode, "when": ISO8601DateFormatter().string(from: when),
+            "current": current, "started": started, "mode": mode, "when": ISO8601DateFormatter().string(from: savedAt),
         ]
-        do { try GuideData.write(try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]), to: Self.file) } catch {
+        do {
+            try GuideData.write(try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]), to: Self.file)
+            when = savedAt
+        } catch {
             guideLog.error("long task: could not save (\((error as NSError).code))")
         }
     }
@@ -144,7 +154,8 @@ final class LongTaskState {
         l.current = (o["current"] as? Int) ?? 0
         l.started = (o["started"] as? Bool) ?? false
         l.mode = (o["mode"] as? Int) ?? 2
-        l.when = ISO8601DateFormatter().date(from: s("when")) ?? Date()
+        guard let savedAt = ISO8601DateFormatter().date(from: s("when")) else { clear(); return nil }
+        l.when = savedAt
         if l.goal.isEmpty || l.items.isEmpty || l.firstOpen == nil || Date().timeIntervalSince(l.when) > 14 * 86400 { clear(); return nil }
         return l
     }
@@ -628,13 +639,17 @@ enum LongPages {
     }
 
     static func sameURL(_ a: String, _ b: String) -> Bool {
-        func n(_ s: String) -> String {
-            var t = s.trimmingCharacters(in: .whitespaces)
-            if let h = t.firstIndex(of: "#") { t = String(t[..<h]) }
-            while t.hasSuffix("/") { t.removeLast() }
-            return t.lowercased()
-        }
-        return !a.isEmpty && n(a) == n(b)
+        guard let x = URLComponents(string: a), let y = URLComponents(string: b),
+              let scheme = x.scheme?.lowercased(), ["https", "http", "file"].contains(scheme),
+              scheme == y.scheme?.lowercased(), x.host?.lowercased() == y.host?.lowercased(),
+              scheme == "file" || (x.host?.isEmpty == false),
+              x.user == nil, x.password == nil, y.user == nil, y.password == nil else { return false }
+        let port = scheme == "https" ? 443 : scheme == "http" ? 80 : -1
+        let px = x.percentEncodedPath.isEmpty ? "/" : x.percentEncodedPath
+        let py = y.percentEncodedPath.isEmpty ? "/" : y.percentEncodedPath
+        // A case-sensitive path, query or hash can identify a different document/SPA screen.
+        return (x.port ?? port) == (y.port ?? port) && px == py
+            && x.percentEncodedQuery == y.percentEncodedQuery && x.percentEncodedFragment == y.percentEncodedFragment
     }
 
     /// 这个窗口现在是不是这个编号的页面 / 文件
@@ -642,7 +657,8 @@ enum LongPages {
         switch l.kind {
         case "page": return sameURL(env.url(w) ?? "", l.url)
         case "file": return !l.path.isEmpty && env.path(w).map { ($0 as NSString).standardizingPath == (l.path as NSString).standardizingPath } == true
-        default: return !l.title.isEmpty && env.title(w) == l.title
+        case "window": return !l.title.isEmpty && l.pid > 0 && w.pid == l.pid && w.id == l.window && env.title(w) == l.title
+        default: return false
         }
     }
 
@@ -655,11 +671,11 @@ enum LongPages {
         if let w = hinted.first(where: { matches(l, $0, env: env) }) { return .window(w, raise: w != current) }
         if !l.title.isEmpty {
             let sameApp = hinted.filter { l.pid == 0 || $0.pid == l.pid }
-            if let w = sameApp.first(where: { env.title($0) == l.title }) { return .window(w, raise: true) }
             if l.kind == "page", let w = sameApp.first(where: { env.pressTab($0, l.title) }) { return .tab(w, l.title) }
         }
-        if l.kind == "page", !l.url.isEmpty { return .reopen(l.url) }
-        if l.kind == "file", !l.path.isEmpty, FileManager.default.fileExists(atPath: l.path) { return .reopen(l.path) }
+        if l.kind == "page", let c = URLComponents(string: l.url), ["http", "https"].contains(c.scheme?.lowercased() ?? ""), c.host?.isEmpty == false, c.user == nil, c.password == nil { return .reopen(l.url) }
+        if l.kind == "file", l.path.hasPrefix("/"), FileManager.default.fileExists(atPath: l.path),
+           ["txt","md","csv","pdf","rtf","key","pages","numbers","docx","xlsx","pptx","png","jpg","jpeg"].contains((l.path as NSString).pathExtension.lowercased()) { return .reopen(l.path) }
         return .none
     }
 
