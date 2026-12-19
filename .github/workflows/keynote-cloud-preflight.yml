@@ -220,3 +220,18 @@ jobs:
           asyncio.run(main())
           PY
           python "$RUNNER_TEMP/typefly-av-loopback.py"
+  native-transcript:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c0b7d8f619e294a98d23f731d65affd06f6bfc5a
+      - name: Build previously published baseline without installing it
+        run: zsh mac/build.sh --cloud-test
+      - name: Require actual native English transcription of synthetic stop speech
+        run: |
+          bin="$PWD/mac/build/Typefly Desk.app/Contents/MacOS/TypeflyGuide"
+          "$bin" -AppleLanguages '(en-US)' --talk-test 0 40 'start|Wait' > "$RUNNER_TEMP/native-transcript.log" 2>&1
+          cat "$RUNNER_TEMP/native-transcript.log"
+          grep -Eiq '听写: +wait([.!?[:space:]]|$)' "$RUNNER_TEMP/native-transcript.log"
