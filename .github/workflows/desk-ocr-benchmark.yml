@@ -1,0 +1,95 @@
+name: Desk OCR cloud benchmark
+on:
+  push:
+    branches: [dot/ocr-benchmark]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create image-only desktop fixtures and measure Apple Vision
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n machdep.cpu.brand_string
+          swiftc -O mac/Tests/OCRBenchmark.swift -o "$RUNNER_TEMP/ocrbench"
+          out="$RUNNER_TEMP/ocr-result"
+          "$RUNNER_TEMP/ocrbench" fixtures "$out"
+          "$RUNNER_TEMP/ocrbench" accurate "$out" 5
+          "$RUNNER_TEMP/ocrbench" fast "$out" 5
+      - name: Request Screen AI through an isolated Chrome profile
+        run: |
+          out="$RUNNER_TEMP/ocr-result"
+          chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          if [ ! -x "$chrome" ]; then
+            echo 'Cloud runner has no Chrome' > "$out/tank-status.txt"
+            exit 0
+          fi
+          "$chrome" --version
+          profile="$RUNNER_TEMP/tank-chrome"
+          mkdir -p "$profile"
+          "$chrome" --user-data-dir="$profile" --no-first-run --force-renderer-accessibility --enable-features=PdfSearchify,ScreenAIOCREnabled "file://$out/image-only.pdf" > "$out/chrome.log" 2>&1 &
+          for attempt in $(seq 1 32); do
+            lib="$(find "$profile" -type f \( -iname '*screen*ai*.dylib' -o -iname '*screen*ai*.so' \) -print -quit)"
+            if [ -n "$lib" ]; then
+              dirname "$lib" > "$RUNNER_TEMP/ocr-component"
+              basename "$lib" >> "$RUNNER_TEMP/ocr-component"
+              find "$(dirname "$lib")" -maxdepth 1 -type f -exec basename {} \; | sort
+              exit 0
+            fi
+            sleep 12
+          done
+          find "$profile" -maxdepth 3 -iname '*screen*ai*' -print
+          echo 'Chrome did not provision a Screen AI binary in its isolated profile during the 6.4-minute window.' > "$out/tank-status.txt"
+      - name: Measure Tank-OCR using the Chrome-provisioned component
+        run: |
+          out="$RUNNER_TEMP/ocr-result"
+          [ -f "$RUNNER_TEMP/ocr-component" ] || exit 0
+          root="$(sed -n '1p' "$RUNNER_TEMP/ocr-component")"
+          lib="$(sed -n '2p' "$RUNNER_TEMP/ocr-component")"
+          cd "$RUNNER_TEMP"
+          git init -q tank-ocr
+          cd tank-ocr
+          git remote add origin https://github.com/tanktangmold/Tank-OCR.git
+          git fetch --depth 1 origin 3f9fbacad3e0ee357ff19bf334375524c292d13e
+          git checkout --detach FETCH_HEAD
+          # Recognize Chrome's actual library basename for this benchmark only.
+          # Do not modify or redistribute Google's component.
+          python3 - "$lib" <<'PY'
+          import pathlib, sys
+          p=pathlib.Path("engine/screenai.go")
+          text=p.read_text()
+          needle='return []string{"libchromescreenai.so", "libkichonai.so"}'
+          if text.count(needle)!=1: raise SystemExit("Tank-OCR library lookup changed")
+          import json
+          p.write_text(text.replace(needle, 'if runtime.GOOS == "darwin" { return []string{'+json.dumps(sys.argv[1])+'} }; '+needle))
+          PY
+          go build -o "$RUNNER_TEMP/tankocr" .
+          TANK_OCR_ENGINE_DIR="$root" "$RUNNER_TEMP/tankocr" > "$out/tank.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8000/api/status > "$out/tank-engine.json"; then break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if ! curl -fsS http://127.0.0.1:8000/api/status > "$out/tank-engine.json"; then
+            tail -35 "$out/tank.log"
+            echo 'Tank-OCR did not become available with the Chrome-provisioned component.' > "$out/tank-status.txt"
+            exit 0
+          fi
+          cat "$out/tank-engine.json"
+          python3 "$GITHUB_WORKSPACE/mac/Tests/ocr-benchmark.py" "$out" tank
+      - name: Report comparable timing and accuracy
+        if: always()
+        run: python3 mac/Tests/ocr-benchmark.py "$RUNNER_TEMP/ocr-result" summary
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desk-ocr-cloud-results
+          path: ${{ runner.temp }}/ocr-result
+          retention-days: 7
