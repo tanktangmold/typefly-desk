@@ -97,6 +97,35 @@ jobs:
           print("VERIFIED: original fixture window and native resize/color menu entries. No command invoked or product capability inferred.")
           SWIFT
           /usr/bin/swift "$RUNNER_TEMP/PreviewMenus.swift"
+      - name: Probe macOS Screen Recording permission without requesting it
+        if: always()
+        run: |
+          cat > "$RUNNER_TEMP/ScreenPermissionProbe.swift" <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+          import Darwin
+          guard CGPreflightScreenCaptureAccess() else {
+              print("BLOCKED: cloud runner does not have ordinary Screen Recording authorization.")
+              exit(75)
+          }
+          print("VERIFIED: cloud runner has ordinary Screen Recording authorization.")
+          SWIFT
+          /usr/bin/swift "$RUNNER_TEMP/ScreenPermissionProbe.swift"
+      - name: Probe macOS Microphone recognition authorization without requesting it
+        if: always()
+        run: |
+          cat > "$RUNNER_TEMP/MicPermissionProbe.swift" <<'SWIFT'
+          import AVFoundation
+          import Speech
+          import Darwin
+          guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+                SFSpeechRecognizer.authorizationStatus() == .authorized else {
+              print("BLOCKED: existing Microphone or Speech Recognition permission unavailable.")
+              exit(75)
+          }
+          print("VERIFIED: existing Microphone and Speech Recognition authorization.")
+          SWIFT
+          /usr/bin/swift "$RUNNER_TEMP/MicPermissionProbe.swift"
       - name: Verify whether the unmodified TypeFly action and pause routes can meet the requested gate
         if: always()
         run: |
