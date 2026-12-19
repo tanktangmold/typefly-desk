@@ -18,15 +18,15 @@ jobs:
           import Foundation
           let root = URL(fileURLWithPath: CommandLine.arguments[1])
           let fixture = root.appendingPathComponent("typefly-editor-fixture.png")
-          let b = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 260, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+          let b = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 260, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
           for y in 0..<260 {
               for x in 0..<400 {
                   let photo = x > 42 && x < 235 && y > 42 && y < 205
                   let sentinel = x > 300 && x < 365 && y > 55 && y < 85
-                  b.setColor(photo ? .systemBlue : (sentinel ? .systemOrange : .white), atX: x, y: y)
+                  b.setColor(photo ? NSColor.systemBlue : (sentinel ? NSColor.systemOrange : NSColor.white), atX: x, y: y)
               }
           }
-          try b.representation(using: .png, properties: [:])!.write(to: fixture)
+          try b.representation(using: NSBitmapImageRep.FileType.png, properties: [:])!.write(to: fixture)
           func attr(_ item: AXUIElement, _ name: CFString) -> CFTypeRef? {
               var value: CFTypeRef?
               return AXUIElementCopyAttributeValue(item, name, &value) == .success ? value : nil
