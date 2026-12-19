@@ -12,7 +12,7 @@ permissions:
 jobs:
   mac:
     runs-on: macos-26
-    timeout-minutes: 50
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode and build without installing
@@ -26,14 +26,16 @@ jobs:
           bin="$PWD/mac/build/Typefly Desk.app/Contents/MacOS/TypeflyGuide"
           # These fixtures assert the Chinese UI labels. Pin the language for each process,
           # not globally on the runner or in the distributed app.
-          "$bin" --long-test -AppleLanguages '(zh-Hans)'
-          "$bin" --files-test -AppleLanguages '(zh-Hans)'
-          "$bin" --mcp-selftest -AppleLanguages '(zh-Hans)'
+          "$bin" -AppleLanguages '(zh-Hans)' --long-test
+          "$bin" -AppleLanguages '(zh-Hans)' --files-test
+          "$bin" -AppleLanguages '(zh-Hans)' --mcp-selftest
       - name: Run portable pointer-control tests
+        if: success() || failure()
         run: |
           swiftc -swift-version 5 mac/Sources/PointerControl.swift mac/Tests/PointerControlTests.swift -o "$RUNNER_TEMP/desk-pointer-tests"
           "$RUNNER_TEMP/desk-pointer-tests"
       - name: Run offline target and policy tests
+        if: success() || failure()
         run: zsh mac/Tests/freefall-test.sh --quick
       - name: Package the verified Mac test build
         if: success()

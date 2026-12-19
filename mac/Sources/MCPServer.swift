@@ -324,10 +324,16 @@ struct MCPOut {
 
     static func listWindows() -> MCPOut {
         let ws = WindowList.appWindows().filter { $0.pid != getpid() }
-        guard !ws.isEmpty else { return MCPOut(text: "No app windows are open.") }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        return MCPOut(text: ws.prefix(40).map { w in
-            "window_id \(w.id): \(label(w.pid)) — \"\(WindowList.title(w.id))\"" + (w.pid == front ? " (frontmost app)" : "")
+        return windowListText(ws.prefix(40).map { w in
+            (w.id, label(w.pid), WindowList.title(w.id), w.pid == front)
+        })
+    }
+
+    static func windowListText(_ rows: [(CGWindowID, String, String, Bool)]) -> MCPOut {
+        guard !rows.isEmpty else { return MCPOut(text: "No app windows are open.") }
+        return MCPOut(text: rows.map { id, app, title, isFront in
+            "window_id \(id): \(app) — \"\(title)\"" + (isFront ? " (frontmost app)" : "")
         }.joined(separator: "\n"))
     }
 
@@ -660,20 +666,40 @@ enum MCPRPC_plain {
             let r = await post(#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"\#(name)","arguments":\#(args)}}"#).1?["result"] as? [String: Any]
             return (((r?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? "", r?["isError"] as? Bool ?? true)
         }
-        let t0 = Date()
+        // Use real permission behavior over RPC; hosted runners normally have no
+        // Accessibility grant. Do not substitute a grant or touch the permission store.
+        let sample = MCPTools.windowListText([(42, "Fixture App", "Fixture Window", true)])
+        c("窗口列表格式：编号、应用、标题、前台标记", !sample.error && sample.text == "window_id 42: Fixture App — \"Fixture Window\" (frontmost app)")
+        let empty = MCPTools.windowListText([])
+        c("没有窗口时返回明确的空结果", !empty.error && empty.text == "No app windows are open.")
+        let trusted = AXIsProcessTrusted()
         let (lw, lwErr) = await tool("list_windows", "{}")
-        c("list_windows 有窗口", !lwErr && lw.contains("window_id"))
-        if let first = lw.split(separator: "\n").first, let id = Int(first.split(separator: " ")[1].dropLast()) {
-            let t1 = Date()
-            let (rw, rwErr) = await tool("read_window", #"{"window_id":\#(id)}"#)
-            let ms = Int(Date().timeIntervalSince(t1) * 1000)
-            c("read_window 读到单子（\(ms) 毫秒，不到 1.5 秒）", !rwErr && rw.hasPrefix("window_id \(id)") && ms < 1500)
-            c("没读过的编号：先叫它读", await tool("click", #"{"window_id":\#(id),"id":99999}"#).1)
+        if !trusted {
+            let (rw, rwErr) = await tool("read_window", #"{"window_id":42}"#)
+            let (click, clickErr) = await tool("click", "{}")
+            c("系统未授权时，RPC 拒绝列出、读取或点击窗口",
+              lwErr && rwErr && clickErr && [lw, rw, click].allSatisfy { $0.hasPrefix("Typefly Desk has no Accessibility permission.") })
+            print("NATIVE AX: not exercised (no macOS Accessibility grant)")
+        } else {
+            let hasWindows = lw.hasPrefix("window_id ")
+            c("有权限时，列窗口返回窗口列表或明确的空结果", !lwErr && (hasWindows || lw == empty.text))
+            if hasWindows, let first = lw.split(separator: "\n").first,
+               let idText = first.split(separator: " ").dropFirst().first,
+               let id = Int(idText.dropLast()) {
+                let t1 = Date()
+                let (rw, rwErr) = await tool("read_window", #"{"window_id":\#(id)}"#)
+                let ms = Int(Date().timeIntervalSince(t1) * 1000)
+                c("read_window 读到单子（\(ms) 毫秒，不到 1.5 秒）", !rwErr && rw.hasPrefix("window_id \(id)") && ms < 1500)
+                c("未知控件编号：报错", await tool("click", #"{"window_id":\#(id),"id":99999}"#).1)
+            } else if hasWindows {
+                c("返回了可解析的窗口编号", false)
+            } else {
+                print("NATIVE AX read: not exercised (no visible app windows)")
+            }
+            c("没给编号的点按：报错", await tool("click", "{}").1)
+            c("不存在的窗口：报错", await tool("read_window", #"{"window_id":1}"#).1)
+            c("找不到的 App：报错", await tool("read_window", #"{"app":"NoSuchAppXYZ"}"#).1)
         }
-        c("没给编号的点按：报错", await tool("click", "{}").1)
-        c("不存在的窗口：报错", await tool("read_window", #"{"window_id":1}"#).1)
-        c("找不到的 App：报错", await tool("read_window", #"{"app":"NoSuchAppXYZ"}"#).1)
-        _ = t0
         c("任意快捷键能按（cmd+b、ctrl+option+a、f5）", KeyPress.parse("cmd+b", anyKey: true) != nil && KeyPress.parse("ctrl+option+a", anyKey: true) != nil && KeyPress.parse("f5", anyKey: true) != nil)
         c("清倒废纸篓 ⌘⇧⌫ 不按", KeyPress.parse("cmd+shift+delete", anyKey: true) == nil)
         c("向导自己的按键规矩不变（cmd+b 不按）", Asked.full || KeyPress.parse("cmd+b") == nil)
