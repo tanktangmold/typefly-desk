@@ -1,30 +1,80 @@
-name: Keynote cloud preflight
+name: Image editor cloud acceptance gate
 on:
   push:
     branches: [dot/keynote-cloud-preflight]
 permissions:
   contents: read
 jobs:
-  keynote-availability:
+  editor:
     runs-on: macos-26
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
-      - name: Verify access to a native Keynote installation and audio resources
+      - uses: actions/checkout@v4
+      - name: Open synthetic reference image in macOS Preview
         run: |
-          sw_vers
-          uname -m
-          /usr/sbin/system_profiler SPAudioDataType -detailLevel mini
-          cat > "$RUNNER_TEMP/KeynoteProbe.swift" <<'SWIFT'
+          cat > "$RUNNER_TEMP/PreviewProbe.swift" <<'SWIFT'
           import AppKit
+          import ApplicationServices
           import Foundation
-          let id = "com.apple.iWork.Keynote"
-          if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
-             let bundle = Bundle(url: url), bundle.bundleIdentifier == id {
-              let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "unknown"
-              print("Native Keynote found: \(url.path), version \(version)")
-          } else {
-              print("BLOCKED: No native Keynote installation registered on this runner.")
+          let root = URL(fileURLWithPath: CommandLine.arguments[1])
+          let fixture = root.appendingPathComponent("typefly-editor-fixture.png")
+          let b = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 260, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+          for y in 0..<260 {
+              for x in 0..<400 {
+                  let photo = x > 42 && x < 235 && y > 42 && y < 205
+                  let sentinel = x > 300 && x < 365 && y > 55 && y < 85
+                  b.setColor(photo ? .systemBlue : (sentinel ? .systemOrange : .white), atX: x, y: y)
+              }
+          }
+          try b.representation(using: .png, properties: [:])!.write(to: fixture)
+          func attr(_ item: AXUIElement, _ name: CFString) -> CFTypeRef? {
+              var value: CFTypeRef?
+              return AXUIElementCopyAttributeValue(item, name, &value) == .success ? value : nil
+          }
+          let id = "com.apple.Preview"
+          guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
+              print("BLOCKED: native Apple Preview unavailable")
               exit(4)
           }
+          let p = Process()
+          p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+          p.arguments = ["-a", url.path, fixture.path]
+          try p.run()
+          p.waitUntilExit()
+          guard p.terminationStatus == 0 else { exit(4) }
+          print("Opened synthetic PNG with native Apple Preview; AX authorized: \(AXIsProcessTrusted()).")
+          for _ in 0..<25 {
+              if let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
+                  let ax = AXUIElementCreateApplication(app.processIdentifier)
+                  AXUIElementSetMessagingTimeout(ax, 0.25)
+                  let items = attr(ax, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? []
+                  for window in items {
+                      let title = attr(window, kAXTitleAttribute as CFString) as? String ?? ""
+                      if title.contains("typefly-editor-fixture") {
+                          print("VERIFIED: Test PNG present in a real Preview window via Accessibility.")
+                          exit(0)
+                      }
+                  }
+              }
+              RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.35))
+          }
+          print("BLOCKED: Preview command accepted, but the fixture window could not be verified via Accessibility.")
+          exit(5)
           SWIFT
-          /usr/bin/swift "$RUNNER_TEMP/KeynoteProbe.swift"
+          /usr/bin/swift "$RUNNER_TEMP/PreviewProbe.swift" "$RUNNER_TEMP"
+      - name: Verify whether the unmodified TypeFly action and pause routes can meet the requested gate
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path("mac/Sources/GuideFlow.swift").read_text()
+          gate = src[src.index("if step.kind == .drag {"):]
+          manual = ('"the guide cannot drag"' in gate[:250] and 'showManual(' in gate[:1500])
+          pause = src[src.index("private func pause(byInput: Bool)"):]
+          if manual:
+              print("UNSUPPORTED: TypeFly requests another way or shows manual instructions for a drag action; it does not drag the image.")
+          if "if acting" in pause[:1000]:
+              print("LIMITATION: the pause path does not claim to immediately abort an in-flight action.")
+          print("UNVERIFIED: live spoken image resize, movement and color edits, control-image isolation, and interruption; no target editor changes were attempted by a fixture/model substitute.")
+          raise SystemExit(1)
+          PY
