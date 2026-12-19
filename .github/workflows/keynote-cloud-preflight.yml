@@ -142,3 +142,81 @@ jobs:
           print("UNVERIFIED: live spoken image resize, movement and color edits, control-image isolation, and interruption; no target editor changes were attempted by a fixture/model substitute.")
           raise SystemExit(1)
           PY
+  synthetic-media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the standard WebRTC package in the runner
+        run: python -m pip install 'aiortc==1.17.2'
+      - name: Test synthetic audio and video, then stop the single peer connection
+        run: |
+          cat > "$RUNNER_TEMP/typefly-av-loopback.py" <<'PY'
+          import asyncio, collections, json
+          import av
+          from aiortc import RTCPeerConnection, RTCConfiguration, AudioStreamTrack, VideoStreamTrack
+          from aiortc.mediastreams import MediaStreamError
+          
+          class SyntheticScreen(VideoStreamTrack):
+              def __init__(self):
+                  super().__init__()
+                  self.index=0
+              async def recv(self):
+                  pts,base=await self.next_timestamp()
+                  self.index+=1
+                  v=av.VideoFrame(320,192,'yuv420p')
+                  levels=(55,86,167) if (self.index//6)%2 else (145,172,90)
+                  for plane, value in zip(v.planes,levels):
+                      plane.update(bytes([value])*plane.buffer_size)
+                  v.pts=pts
+                  v.time_base=base
+                  return v
+          
+          async def main():
+              config=RTCConfiguration(iceServers=[])
+              send, recv=RTCPeerConnection(config), RTCPeerConnection(config)
+              audio,video=AudioStreamTrack(),SyntheticScreen()
+              send.addTransceiver(audio,direction='sendonly')
+              send.addTransceiver(video,direction='sendonly')
+              counts=collections.Counter()
+              values=set()
+              tasks=[]
+              async def consume(track):
+                  try:
+                      while True:
+                          f=await track.recv()
+                          counts[track.kind]+=1
+                          if track.kind=='video': values.add('dark' if bytes(f.planes[0])[0]<100 else 'bright')
+                  except MediaStreamError: pass
+              @recv.on('track')
+              def on_track(t):
+                  tasks.append(asyncio.create_task(consume(t)))
+              try:
+                  await send.setLocalDescription(await send.createOffer())
+                  await recv.setRemoteDescription(send.localDescription)
+                  await recv.setLocalDescription(await recv.createAnswer())
+                  await send.setRemoteDescription(recv.localDescription)
+                  async with asyncio.timeout(10):
+                      while counts['audio']<12 or counts['video']<12 or len(values)<2:
+                          await asyncio.sleep(.05)
+                  beginning=dict(counts)
+                  await asyncio.sleep(.50)
+                  flowing=dict(counts)
+                  assert all(flowing[k]>beginning[k] for k in ('audio','video'))
+                  assert send.iceConnectionState in ('connected','completed')
+                  audio.stop(); video.stop()
+                  await send.close()
+                  await recv.close()
+                  await asyncio.wait_for(asyncio.gather(*tasks),3)
+                  stopped=dict(counts)
+                  await asyncio.sleep(.5)
+                  assert dict(counts)==stopped and all(s.readyState=='ended' for s in (audio,video))
+                  print(json.dumps(dict(result='PASS', initial=beginning, continued=flowing, video_states=sorted(values), after_stop=stopped, scope='one cloud loopback peer connection; synthetic audio and video; no model or API'),ensure_ascii=False))
+              finally:
+                  await send.close()
+                  await recv.close()
+          asyncio.run(main())
+          PY
+          python "$RUNNER_TEMP/typefly-av-loopback.py"
