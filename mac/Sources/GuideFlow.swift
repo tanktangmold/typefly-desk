@@ -85,6 +85,9 @@ final class ScreenGuide: NSObject {
         return Acted(did: .done, how: "test")
     }
 
+    // Created only for an explicit private Inkscape photo-copy session.
+    private var photoEditor: InkscapePhotoWindow?
+    private var photoFixtureForTest: URL?
     private lazy var panel = GuidePanel()
     private lazy var overlay = GuideOverlay()
     private lazy var buddy = CursorBuddy()
@@ -236,6 +239,79 @@ final class ScreenGuide: NSObject {
     private var task: Task<Void, Never>?
     /// 要帮你做的窗口（你叫出向导时在最前面的那个；向导点出来的新窗口会换成它）；没有窗口时是 nil（只看整块屏幕）
     private var taskWindow: TaskWindow?
+
+    // Explicit local reading of one existing editor window. No screen sharing to a
+    // provider is enabled here. In particular, this path never passes OCR to ask().
+    private var liveReadID: UUID?
+    private static let localEditors: Set<String> = ["com.apple.Preview", "com.apple.iWork.Keynote", "org.inkscape.Inkscape", "org.inkscape.inkscape"]
+    private func observedScope(_ w: TaskWindow) -> ObservedWindow { ObservedWindow(id: w.id, pid: w.pid, documentTitle: WindowList.title(w.id)) }
+    private func stillObserving(_ w: TaskWindow) -> Bool {
+        guard active, !paused, !ending, !finished, Self.mode == .point,
+              taskWindow == w, WindowList.front() == w,
+              WindowList.pid(of: w.id) == w.pid, WindowList.isOnScreen(w.id),
+              let app = NSRunningApplication(processIdentifier: w.pid),
+              let bundle = app.bundleIdentifier, Self.localEditors.contains(bundle) else { return false }
+        if let title = WindowFrames.shared.observed?.documentTitle, WindowList.title(w.id) != title { return false }
+        return true
+    }
+    @MainActor func toggleWindowObservation() {
+        let frames = WindowFrames.shared
+        if frames.active { liveReadID = nil; frames.stop(); return }
+        let alert = NSAlert()
+        guard let w = taskWindow, stillObserving(w) else {
+            alert.messageText = String(localized: "请把「预览」、Keynote 或 Inkscape 的文档放在最前面，再打开向导并选择「指给我看」。")
+            alert.runModal(); return
+        }
+        guard CGPreflightScreenCaptureAccess() else {
+            alert.messageText = String(localized: "实时读屏需要系统的「屏幕录制」权限，本次没有开始。")
+            alert.runModal(); return
+        }
+        let document = WindowList.title(w.id)
+        guard !document.isEmpty else { return }
+        let title = String(document.prefix(90))
+        alert.messageText = String(localized: "只在本机观察这个窗口？")
+        let notice = String(localized: "最长两分钟，每秒最多四帧。不录音，不上传，不保存。切换窗口、调整做法、按停止或关闭向导即结束。可以从菜单读取当前文字。")
+        alert.informativeText = [w.appName + " · " + title, notice].joined(separator: "\n\n")
+        alert.addButton(withTitle: String(localized: "开始本机观察")); alert.addButton(withTitle: String(localized: "取消"))
+        guard alert.runModal() == .alertFirstButtonReturn, stillObserving(w), WindowList.title(w.id) == document else { return }
+        Task { @MainActor [weak self] in
+            do { try await frames.begin(ObservedWindow(id: w.id, pid: w.pid, documentTitle: document), allowed: { [weak self] in self?.stillObserving(w) == true }) }
+            catch {
+                guard let self, self.active else { return }
+                self.panel.showMessage(String(localized: "实时观察没有开始，或窗口已切换。没有分享画面。"), kind: .info)
+            }
+        }
+    }
+    func readWindowObservation() {
+        let frames = WindowFrames.shared
+        guard let w = taskWindow, stillObserving(w), frames.observed == observedScope(w),
+              let (image, stamp) = frames.image(for: observedScope(w)) else {
+            if active { panel.showMessage(String(localized: "还没有这个窗口的新画面。请保持窗口在前面，稍后再读。"), kind: .info) }
+            return
+        }
+        let id = UUID(); liveReadID = id
+        Task { @MainActor [weak self] in
+            let words = await TextFinder.find(in: image, upscale: false)
+            guard let self, self.liveReadID == id, self.stillObserving(w), frames.stamp(for: self.observedScope(w)) == stamp else { return }
+            self.liveReadID = nil
+            let text = words.prefix(30).map(\.text).joined(separator: "\n")
+            let alert = NSAlert()
+            alert.messageText = String(localized: "当前窗口文字（仅本机）")
+            alert.informativeText = text.isEmpty ? String(localized: "这帧没有识别到文字。") : String(text.prefix(1800))
+            alert.runModal()
+        }
+    }
+    private func localWindowCommand(_ s: String) -> Bool {
+        let words = s.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased()
+        let read = ["本地读屏", "读取当前窗口文字", "read this window locally", "read window text"].contains(words)
+        let stop = ["停止实时读屏", "停止本机观察", "stop live reading", "stop observing this window"].contains(words)
+        // Even without a running session these exact commands must never cause a
+        // fallback request to the selected cloud provider.
+        if stop { liveReadID = nil; WindowFrames.shared.stop(); return true }
+        if read { readWindowObservation(); return true }
+        return false
+    }
+
     /// 上次看屏幕时任务 App 开着的窗口：之后冒出来、跑到最前面的是它弹出来的对话框
     private var knownWindows: Set<CGWindowID> = []
     /// 向导最后一次替你做事的时候，和做之前任务 App 开着的窗口（做完冒出来的新窗口就是向导点出来的）
@@ -521,6 +597,10 @@ final class ScreenGuide: NSObject {
             guard let self else { return }
             // 你开口了：它先闭嘴听你说
             if text.count >= 2 || TalkWords.command(text) != nil { Speaker.shared.stop() }
+            if let editor = self.photoEditor {
+                if TalkWords.earlyPause(text) { editor.setPaused(true) }
+                return  // no screen/AX observation or model request for photo editing
+            }
             self.notePointing()
             self.panel.stopCountdown()
             self.panel.showHeard(text)
@@ -642,6 +722,17 @@ final class ScreenGuide: NSObject {
         guard active, !ending else { return }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let command = TalkWords.command(t)
+        if let editor = photoEditor {
+            Speaker.shared.stop()
+            switch command {
+            case .some(.stop): editor.setPaused(true)
+            case .some(.goOn): editor.setPaused(false)
+            case .some(.quit): editor.dismiss()
+            case nil: editor.receive(t)
+            }
+            return
+        }
+        if localWindowCommand(text) { return }
         guard command != nil || answering && !t.isEmpty || TalkWords.worthAsking(t) else {
             pointingAt = nil
             // 「嗯」「啊」：不算一句话，接着听
@@ -744,6 +835,7 @@ final class ScreenGuide: NSObject {
         if empty { return }
         // 打字问的：不开口，也不听了
         typedInstead()
+        if localWindowCommand(text) { return }
         UserLanguage.note(text)
         ask(text)
     }
@@ -888,6 +980,10 @@ final class ScreenGuide: NSObject {
 
     /// 关掉向导：提问框、小条都收走
     func end() {
+        liveReadID = nil; WindowFrames.shared.stop()
+        if let editor = photoEditor {
+            photoEditor = nil; editor.onClose = nil; editor.dismiss()
+        }
         Asked.reset()
         // 到时间的卡片没回答就关了：提醒算知道了，做法算晚点（1 小时）
         if let d = dueItem {
@@ -1066,6 +1162,7 @@ final class ScreenGuide: NSObject {
 
     /// 暂停：在看屏幕、问 AI、等下一步的，马上停；正在点、正在填的那一下做完再停（不会只填一半）
     private func pause(byInput: Bool) {
+        liveReadID = nil; WindowFrames.shared.stop()
         guard active, !goal.isEmpty, !paused, !ending, !finished, !setup.isShown else { return }
         paused = true
         pausedByInput = byInput
@@ -1238,6 +1335,7 @@ final class ScreenGuide: NSObject {
     /// 「结束」（右上角、小条上、Esc）：马上停，不问。在做任务时留一张小结（做了什么、还没做什么，改过的不撤销），点「关闭」才收走；
     /// 没在做事（还没问、已经做完）就直接关。正在填字、点的那一下：等它做完、核对完再停（框里不会留半截字）
     private func endPressed() {
+        liveReadID = nil; WindowFrames.shared.stop()
         // 走权限走到一半点了「结束」：下次打开不再接着走
         if setup.isShown { SetupGuide.clearResume(); end(); return }
         guard !ending else { return }
@@ -1386,6 +1484,33 @@ final class ScreenGuide: NSObject {
         // 做法要问你的参数：空着回车就用上次的
         if q.isEmpty && recipePending != nil && recipeAnswering { recipeGo(""); return }
         guard !q.isEmpty else { return }
+        if let editor = photoEditor {
+            switch TalkWords.command(q) {
+            case .some(.stop): editor.setPaused(true)
+            case .some(.goOn): editor.setPaused(false)
+            case .some(.quit): editor.dismiss()
+            case nil: editor.receive(q)
+            }
+            return
+        }
+        // Only explicit user requests, not background jobs, saved recipes, pending
+        // confirmations or answers in another workflow, can start an editor session.
+        if (goal.isEmpty || finished), !answering, !awaitingPlan, !longEditing,
+           recipePending == nil, dueItem == nil, renaming == nil, InkscapePhotoWindow.requested(q) {
+            // A separate photo-copy session must not keep observing any previous document.
+            liveReadID = nil
+            WindowFrames.shared.stop()
+            let editor = InkscapePhotoWindow()
+            photoEditor = editor
+            editor.onMic = { [weak self] in self?.startTalking() }
+            editor.onClose = { [weak self] in
+                guard let self else { return }
+                self.photoEditor = nil
+                self.end()
+            }
+            editor.present(fixture:photoFixtureForTest)
+            return
+        }
         // 点了结果上的「改名」：打的是做法的新名字
         if let r = renaming { renameRecipe(r, to: q); return }
         // 在改长任务的清单：打的是改过的清单
@@ -2585,6 +2710,16 @@ final class ScreenGuide: NSObject {
         let mayPoint = mode == .point && front && !covered && recipeRun == nil && files.isEmpty && folders.isEmpty
             && lookingAt == nil && goal == goalShown && !Self.fakeActions && GuideBrain.fakeAnswers == nil
             && GuideBrain.fakeScrolls.isEmpty && ScreenShot.fake == nil && ScreenShot.onlyWindow == nil && !HostAI.blockedForTest
+        // This is a veto only. Existing optimizer and model routing are untouched:
+        // no stream frame is sent, and a current frame cannot authorize an action.
+        let observedForLook = WindowFrames.shared.observed
+        let capturedStamp = observedForLook.flatMap { WindowFrames.shared.stamp(for: $0) }
+        func observationStillMatches() -> Bool {
+            guard let scope = observedForLook else { return true }
+            guard let w = window, let capturedStamp else { return false }
+            return self.observedScope(w) == scope && self.stillObserving(w)
+                && WindowFrames.shared.stamp(for: scope) == capturedStamp
+        }
         let direct = mayPoint && history.isEmpty && stepCount == 1 && AutoClick.allowed && !Web.trial
             && FreefallGrounding.requestedTitle(goal) != nil
         task = Task { @MainActor [weak self] in
@@ -2593,7 +2728,7 @@ final class ScreenGuide: NSObject {
                 if direct, let w = window, WindowList.front() == w, let self {
                     let item = await AX.run { AX.directPoint(goal: goal, in: w) }
                     try Task.checkCancellation()
-                    if let item, Self.mode == .point, self.active, self.taskWindow == w, WindowList.front() == w,
+                    if let item, observationStillMatches(), Self.mode == .point, self.active, self.taskWindow == w, WindowList.front() == w,
                        screen.frame.contains(NSPoint(x: item.appKitFrame.midX, y: item.appKitFrame.midY)) {
                         let step = FreefallGrounding.pointStep(item: item)
                         self.looking = false
@@ -2730,6 +2865,14 @@ final class ScreenGuide: NSObject {
                 }
                 try Task.checkCancellation()
                 self.looking = false
+                if !observationStillMatches() {
+                    self.dropQueued(); self.queuedItems = []; self.clearPoint(); self.current = nil
+                    self.stepCount = max(0, self.stepCount - 1); self.totalSteps = max(0, self.totalSteps - 1)
+                    self.runSteps = max(0, self.runSteps - 1)
+                    self.buddy.state = .idle
+                    self.panel.showMessage(String(localized: "窗口画面已变化，或观察已停止。上一条提示已丢弃；需要时请点下一步重新查看。"), kind: .info, next: true)
+                    return
+                }
                 // 等模型回复时用户从「只指」切到自动：绝不能把提示或吸附后的坐标当成执行授权。
                 if mode == .point && Self.autoWanted {
                     self.dropQueued()
@@ -3234,7 +3377,7 @@ final class ScreenGuide: NSObject {
                 acted = await AX.run { AX.open(at: p, in: window, front: front, canFocus: front, label: label, element: element, inner: inner) }
                 // 点开东西的按钮有的报成「开关」（Chrome 工具栏的「下载内容」、弹出面板的按钮）：「一起做」「帮我做」就按它一下，
                 // 不停下来交给你（2026-12-17 在 Chrome 上连着停了 3 次）。名字里有删除、付款、发送这类词的照旧不按
-                if acted.how == "toggle there" && Self.autoWanted {
+                if acted.how == "toggle there" && Self.autoWanted && self.active && !self.paused && !self.ending && !self.moreWords && !Task.isCancelled {
                     acted = await AX.run { AX.change(at: p, in: window, front: front, label: label, element: element) }
                     guideLog.notice("auto open: the button is a toggle, pressing it")
                 }
@@ -3287,7 +3430,7 @@ final class ScreenGuide: NSObject {
     /// 叫不动、那个位置上看过没问题（没有危险的按钮、没有开关）：往那个 App 送一下点击（光标不动）。
     /// 任务窗口在后台时不送：送过去的点击会把那个窗口拿到前面、抢你的界面
     private func postIfNeeded(_ acted: Acted, at p: NSPoint, front: Bool) async -> Acted {
-        guard !acted.ok, acted.canPost, let w = acted.postTo else { return acted }
+        guard !acted.ok, active, !paused, !ending, !moreWords, !Task.isCancelled, acted.canPost, let w = acted.postTo else { return acted }
         guard front || Self.postInBackground else {
             guideLog.notice("posted click: not in the background")
             return acted
@@ -4514,8 +4657,10 @@ final class ScreenGuide: NSObject {
 
     /// 动手前再看一眼 AI 选的那一项：还在原来的地方、还是那个东西。不是了（页面变了）：再看一眼屏幕（一次），再变就交给你
     @MainActor private func stillFresh(_ step: GuideStep) async -> Bool {
+        guard active, !paused, !ending, !moreWords, !Task.isCancelled else { return false }
         guard let item = step.item, item.element != nil, !Self.fakeActions else { return true }
         let ok = await AX.run { AX.stillThere(item) }
+        guard active, !paused, !ending, !moreWords, !Task.isCancelled else { return false }
         guard !ok else { return true }
         guideLog.notice("stale: that item moved or changed before the guide acted")
         guard active else { return false }
@@ -4670,6 +4815,7 @@ final class ScreenGuide: NSObject {
 
     /// 换了做法：记住；正在等你的这一步按新的做法再来一次
     private func modeChanged(_ m: GuideMode) {
+        if m != .point { liveReadID = nil; WindowFrames.shared.stop() }
         Self.mode = m
         guideLog.notice("mode: \(m.name, privacy: .public)")
         // 「一起看」时换成了「一起做」「帮我做」：是别的事了
@@ -12478,5 +12624,78 @@ extension ScreenGuide {
             await shoot(p.notchWindowNumber, "\(5 + i)-pill-\(l.rawValue)")
         }
         t.invalidate(); w.invalidate()
+    }
+}
+
+
+// Test-only entry, no model, no live desktop input, no current user's input file.
+// This simulates only the physical file picker and, unless acoustic=true, the
+// finalized speech text. The subsequent native UI and Inkscape path are real.
+extension ScreenGuide {
+    @MainActor static func photoCopyIntegrationTest(acoustic: Bool) async -> Bool {
+        let g = ScreenGuide.shared, fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("TypeflyPhotoFixture-" + UUID().uuidString, isDirectory: true)
+        var fellBack = false
+        do {
+            try fm.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+            defer { g.end(); g.photoFixtureForTest = nil; ScreenGuide.onAskForTest = nil; try? fm.removeItem(at:dir) }
+            let input = dir.appendingPathComponent("synthetic.png")
+            guard let pixels = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAFAAAAA8CAIAAAB+RarbAAAAZElEQVR4nO3PAQ3AIADAMMAGOvCvAE938Sd7q2Cb9+zxJ+vrgLcZrjNcZ7jOcJ3hOsN1husM1xmuM1xnuM5wneE6w3WG6wzXGa4zXGe4znCd4TrDdYbrDNcZrjNcZ7jOcJ3hugdahAGVCIvMwwAAAABJRU5ErkJggg==") else { return false }
+            try pixels.write(to:input)
+            g.photoFixtureForTest = input
+            ScreenGuide.onAskForTest = { _ in fellBack = true }
+            GuidePanel.quiet = true; g.start(quiet:true)
+            let activation = "Open photo editor"
+            let phrases = [activation, "Make it smaller", "Move right", "Move left",
+                           "Make it black and white", "Stop", "Continue", "Undo", "Cancel"]
+            var transcripts: [String: String] = [:]
+            if acoustic {
+                for phrase in phrases {
+                    let heard = try await PhotoSpeechFixture.transcribe(phrase)
+                    print("Acoustic fixture [\(phrase)]: " + heard) // synthetic test audio only
+                    transcripts[phrase] = heard
+                }
+            }
+            func utter(_ expected: String) { g.spoken(transcripts[expected] ?? expected) }
+            guard InkscapePhotoWindow.requested("Add a photo copy."),
+                  !InkscapePhotoWindow.requested("add a photo copy and send it") else { return false }
+            func until(_ expected:[String]) async -> Bool {
+                let until = Date().addingTimeInterval(40)
+                while Date() < until {
+                    if fellBack { return false }
+                    if g.photoEditor?.verifiedStateForTest == expected { return true }
+                    try? await Task.sleep(nanoseconds:100_000_000)
+                }
+                return false
+            }
+            utter(activation); guard await until(["60","50","50","original"]) else { print("FAIL: open/import/real Inkscape"); return false }
+            utter("Make it smaller"); guard await until(["50","50","50","original"]) else { print("FAIL: resize"); return false }
+            // The most recent correction replaces a pending, unverified position edit.
+            g.spoken("move right"); g.spoken("move left")
+            guard await until(["50","42","50","original"]) else { print("FAIL: left"); return false }
+            utter("Move right"); guard await until(["50","50","50","original"]) else { print("FAIL: right"); return false }
+            utter("Move left"); guard await until(["50","42","50","original"]) else { print("FAIL: spoken left"); return false }
+            utter("Make it black and white"); guard await until(["50","42","50","mono"]) else { print("FAIL: tone"); return false }
+            guard let e = g.photoEditor, let verified = e.svgForTest else { return false }
+            let export = dir.appendingPathComponent("verified-copy.svg")
+            try InkscapePhotoWindow.copyAsNew(verified,to:export)
+            do { try InkscapePhotoWindow.copyAsNew(verified,to:export); print("FAIL: overwrote existing file"); return false } catch { }
+            let kept = try Data(contentsOf:export)
+            guard !kept.isEmpty, try Data(contentsOf:input) == pixels else { return false }
+            // This tests cancellation at the final-transcript boundary deterministically:
+            // stop arrives before the background result can be committed to the preview.
+            g.spoken("make it warmer"); utter("Stop")
+            guard e.pauseForTest else { return false }
+            g.spoken("move right")
+            try? await Task.sleep(nanoseconds:1_000_000_000)
+            guard e.verifiedStateForTest == ["50","42","50","mono"], try Data(contentsOf:export) == kept else { return false }
+            utter("Continue"); guard !e.pauseForTest else { return false }
+            utter("Undo"); guard await until(["50","42","50","original"]) else { print("FAIL: undo"); return false }
+            utter("Cancel")
+            guard g.photoEditor == nil, !fellBack, try Data(contentsOf:input) == pixels else { return false }
+            print(acoustic ? "PASS local synthesized audio -> on-device ASR -> native Inkscape photo copy. Physical microphone not tested." :
+                             "PASS finalized speech text -> native Inkscape photo copy. Acoustic input not tested.")
+            return true
+        } catch { print("FAIL: " + error.localizedDescription); return false }
     }
 }

@@ -1,0 +1,17 @@
+# Edit a photo copy with Inkscape (macOS candidate)
+
+With Inkscape installed in Applications, ask Typefly **“Open photo editor”** or **“编辑照片副本”**. Choose a single PNG/JPEG in the system picker. No Apple Accessibility permission is needed by this editor adapter. The guide also accepts the same actions as text; you can use the buttons to work without a microphone.
+
+Say one action and wait for its preview before the next: **“make it smaller”** or **“make it bigger”**, **“move left / right”**, **“make it black and white”**, **“make it warmer / cooler”**, **“restore original colors”**, or **“undo”**. Chinese examples: “缩小一点”“往左移一点”“改成黑白”“调暖一点”“恢复原色”. Stop/Resume suspends or resumes edits. The local preview shows the last verified image and the resulting x/y/width/height.
+
+Use **Save SVG copy** to write a *new* file. The separate Open button opens that saved file in the external Inkscape editor. Existing destinations are not replaced. Photos are oriented and stripped of metadata; the editing canvas preserves the photo's aspect ratio, with the long side capped at 1600 px. Scaling changes the photo layer on that canvas; it is not a camera zoom or a full-resolution original overwrite. This version requires a real local Inkscape installation; Typefly does not install it.
+
+## Scope and privacy
+
+Typefly creates a private temporary copy and runs a small fixed set of Inkscape object-edit and export actions against the single generated photo layer. It checks the editor-reported bounds before updating the preview. It does not automate the mouse, take a screenshot for these edits, read another window's selection, send a photo or command to a model, or change arbitrary open documents. Unsupported or multi-step phrases are not executed. A new finalized instruction replaces a still-rendering edit, starting from the last verified preview. Stopping invalidates the current preview operation; any late result is ignored. Closing discards scratch files (like other temporary files, abrupt termination may leave a private temporary directory). Native save/import selection is a user action. No cloud accounts, third-party fonts, or remote assets are required by this adapter.
+
+## Verification
+
+- With Pillow and Inkscape installed: `python3 mac/Tests/inkscape-photo-e2e.py`. It executes the shipped edit adapter against real Inkscape; checks exported photo pixels, dimensions and position, a separate unmodified background layer, immutable inputs, and rejected commands.
+- On a cloud macOS 26.4+ arm64 graphical session with Xcode and Inkscape: `cd mac && ./build.sh`; then run `build/Typefly Desk.app/Contents/MacOS/TypeflyGuide` with `--inkscape-photo-e2e` (the executable path contains a space and must be quoted). This generates a fixture, enters through the same final speech-transcript router as the microphone/wake flow, checks render/geometry revisions, cancel, undo, untouched input and refusal to overwrite. The OS file picker is substituted with the generated fixture; this is not a physical microphone test.
+- Optional separate `--inkscape-photo-asr-e2e`: with the system English Dictation asset and English TTS voice, runs actual local synthetic speech audio through the production on-device recognizer. A failure/asset block is not a pass; even a pass does not validate physical microphone input or continuous multimodal streaming. Neither native test uses model credentials. Always report each tier separately.

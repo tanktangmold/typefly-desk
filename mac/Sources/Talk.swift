@@ -285,7 +285,7 @@ enum TalkWords {
     /// 「停」常被听写成同音的「听」「挺」。整句就是一个口令才算：「停」「继续」「结束」。「停止共享」「继续上次的订单」是要做的事
     static func command(_ text: String) -> Command? {
         let s = core(text)
-        if s.range(of: #"^([停听挺亭庭]+|[停听挺]下|停止|[停听挺]一[停听挺]?|[停听挺]住|暂[停听]|先[停听挺]|别动|别做|不要动|等等|等一?|慢着|打住|stop|pause|wait|holdon|止めて|ストップ|待って|멈춰|정지|잠깐|기다려|dừng|dừnglại|chờ|đợi|หยุด|รอ|para|pare|parar|detente|alto|espera|arrête|arrete|attends|stopp|halt|warte|стоп|стой|подожди|хватит|中止|정지|멈춰)+$"#, options: .regularExpression) != nil { return .stop }
+        if s.range(of: #"^([停听挺亭庭]+|[停听挺]下|停止|[停听挺]一[停听挺]?|[停听挺]住|暂[停听]|先[停听挺]|等一等|别动|别做|不要动|等等|等一?|慢着|打住|stop|pause|wait|holdon|止めて|ストップ|待って|멈춰|정지|잠깐|기다려|dừng|dừnglại|chờ|đợi|หยุด|รอ|para|pare|parar|detente|alto|espera|arrête|arrete|attends|stopp|halt|warte|стоп|стой|подожди|хватит|中止|정지|멈춰)+$"#, options: .regularExpression) != nil { return .stop }
         if s.range(of: #"^(继续|接着做?|接着来|往下|往下做|下一步|做好|我?弄好|我?点好|我?点完|可以|goon|continue|next|resume|続けて|次|계속|다음|tiếptục|tiếp|ต่อ|ทำต่อ|sigue|continúa|continua|siguiente|suivant|continuez|weiter|fortsetzen|дальше|продолжай|continue|próximo|繼續|接著做?)+$"#, options: .regularExpression) != nil { return .goOn }
         if s.range(of: #"^(结束|关掉|关闭|退出|算|取消|不用|不做|不要做|没事|没有|再见|拜拜|quit|cancel|nevermind|bye|終了|やめて|キャンセル|취소|끝|종료|그만|kếtthúc|hủy|thôi|จบ|ยกเลิก|เลิก|termina|cancela|salir|sair|annule|termine|quitte|beenden|abbrechen|ende|отмена|закончи|выход|結束|關掉|取消)+$"#, options: .regularExpression) != nil { return .quit }
         return nil
@@ -294,7 +294,7 @@ enum TalkWords {
     /// A partial transcript may only pause, never resume, cancel or execute a task.
     /// Use a narrow exact allowlist; homophones are only considered after finalization.
     static func earlyPause(_ text: String) -> Bool {
-        ["stop", "pause", "holdon", "停", "停下", "暂停", "先停", "别动", "停止", "止めて", "ストップ", "待って"].contains(core(text))
+        ["stop", "pause", "holdon", "wait", "等", "等一等", "等等", "停", "停下", "暂停", "先停", "别动", "停止", "止めて", "ストップ", "待って"].contains(core(text))
     }
 
     /// 话还没说完的样子：停在「然后」「把」「就是」「嗯」、逗号上

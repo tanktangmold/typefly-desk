@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - dot/skydive-reliability
+      - dot/desk-update-20261220
 
 permissions:
   contents: read
@@ -38,7 +39,7 @@ jobs:
         if: success() || failure()
         run: zsh mac/Tests/freefall-test.sh --quick
       - name: Package the verified Mac test build
-        if: success()
+        if: success() && github.ref_name == 'dot/skydive-reliability'
         run: |
           APP="$PWD/mac/build/Typefly Desk.app"
           codesign --verify --deep --strict "$APP"
@@ -50,7 +51,7 @@ jobs:
           cd out/mac
           shasum -a 256 "$name" > "$name.sha256"
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: success() && github.ref_name == 'dot/skydive-reliability'
         with:
           name: typefly-desk-mac-test
           path: out/mac/*

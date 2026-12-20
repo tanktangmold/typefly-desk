@@ -553,6 +553,15 @@ if let i = CommandLine.arguments.firstIndex(of: "--voice-look"), i + 1 < Command
     NSApplication.shared.run()
 }
 
+// Isolated cloud fixture only; no physical microphone, app automation or real user data.
+if CommandLine.arguments.contains("--inkscape-photo-e2e") || CommandLine.arguments.contains("--inkscape-photo-asr-e2e") {
+    Task { @MainActor in
+        let ok = await ScreenGuide.photoCopyIntegrationTest(acoustic:CommandLine.arguments.contains("--inkscape-photo-asr-e2e"))
+        exit(ok ? 0 : 1)
+    }
+    runDevLoop()
+}
+
 // 开发用：TypeflyGuide --auto-voice-test —— 「提问框一打开就在听」走一遍：打开、出字、打字删字就不听、Esc、回车、⌃⌥G、
 // 点麦克风、10 秒没人说话……不开麦克风（假装听到一句话）、不截屏、不问 AI，提问框不抢前台。全过打印 ALL PASSED
 if CommandLine.arguments.contains("--auto-voice-test") {

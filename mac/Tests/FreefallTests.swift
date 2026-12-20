@@ -330,11 +330,11 @@ struct FreefallTests {
         }
         check(!GuideStep.requiresManualReview("Open Trash"), "Opening Trash is not permanent deletion")
         Asked.reset()
-        for command in ["Stop!", "请先停", "一旦、待って", "pause"] {
+        for command in ["Stop!", "请先停", "一旦、待って", "pause", "等一下", "停一下", "等等", "等一等", "wait"] {
             let shouldPause = command != "一旦、待って"
             check(TalkWords.earlyPause(command) == shouldPause, "Partial voice pause allowlist: \(command)")
         }
-        for command in ["continue", "cancel", "听", "stop sharing", "暂停共享"] {
+        for command in ["continue", "cancel", "听", "stop sharing", "暂停共享", "等待上传", "wait for the image", "点击等待按钮"] {
             check(!TalkWords.earlyPause(command), "Do not execute partial speech: \(command)")
         }
         previewTests()

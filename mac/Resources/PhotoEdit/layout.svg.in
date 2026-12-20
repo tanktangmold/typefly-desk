@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="@W@" height="@H@" viewBox="0 0 @W@ @H@">
+  <defs>
+    <filter id="tf-mono" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/></filter>
+    <filter id="tf-warm" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="1.04 0 0 0 .025  0 1 0 0 0  0 0 .9 0 0  0 0 0 1 0"/></filter>
+    <filter id="tf-cool" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values=".9 0 0 0 0  0 1 0 0 0  0 0 1.04 0 .025  0 0 0 1 0"/></filter>
+  </defs>
+  <rect id="tf-paper" width="@W@" height="@H@" fill="#e9e7e3"/>
+  <image id="tf-photo" x="0" y="0" width="@W@" height="@H@" preserveAspectRatio="none" xlink:href="data:image/png;base64,@RASTER@"/>
+</svg>

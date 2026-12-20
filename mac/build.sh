@@ -42,6 +42,7 @@ PY
 for f in "$APP"/Contents/Resources/*.lproj/*.strings; do plutil -lint -s "$f"; done
 # 图标
 cp Resources/Assets.car Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp -R Resources/PhotoEdit "$APP/Contents/Resources/"
 ID=$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/{print $2; exit}')
 codesign --force --sign "${ID:--}" --timestamp=none "$APP"
 echo "built $APP"

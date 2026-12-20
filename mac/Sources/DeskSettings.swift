@@ -22,6 +22,11 @@ import SwiftUI
         m.delegate = self
         i.menu = m
         item = i
+        NotificationCenter.default.addObserver(self, selector: #selector(liveBadge), name: WindowFrames.changed, object: WindowFrames.shared)
+        liveBadge()
+        for n in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(suspendCapture), name: n, object: nil)
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -34,6 +39,9 @@ import SwiftUI
         }
         add(String(localized: "叫小飞来（双击 Control）"), #selector(ask))
         add(String(localized: "说「呼叫小飞」就来"), #selector(wake), on: WakeWord.on)
+        let live = WindowFrames.shared.active
+        add(live ? String(localized: "停止本机实时读屏") : String(localized: "本机实时读屏…"), #selector(toggleLive), on: live)
+        if live { add(String(localized: "读取当前窗口文字"), #selector(readLive)) }
         menu.addItem(.separator())
         add(String(localized: "历史记录…"), #selector(history))
         if DeskModel.shared.stepsLeft > 0 { add(String(localized: "开始使用…"), #selector(gettingStarted)) }
@@ -43,6 +51,15 @@ import SwiftUI
         menu.addItem(.separator())
         add(String(localized: "退出 Typefly Desk"), #selector(quit), key: "q")
     }
+    @objc private func suspendCapture() { WindowFrames.shared.stop() }
+    @objc private func liveBadge() {
+        let active = WindowFrames.shared.active
+        let label = active ? String(localized: "正在本机观察任务窗口，点击可停止") : "Typefly Desk"
+        let image = NSImage(systemSymbolName: active ? "eye.circle.fill" : "paperplane.fill", accessibilityDescription: label)
+        image?.isTemplate = true; item?.button?.image = image; item?.button?.toolTip = label
+    }
+    @objc private func toggleLive() { ScreenGuide.shared.toggleWindowObservation() }
+    @objc private func readLive() { ScreenGuide.shared.readWindowObservation() }
     @objc private func ask() { ScreenGuide.shared.start() }
     @objc private func wake() { WakeWord.on.toggle() }
     @objc private func history() { ScreenGuide.shared.openHistory() }

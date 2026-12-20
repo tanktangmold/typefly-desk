@@ -872,5 +872,19 @@
  "Typefly 指针动画速度": "Typefly pointer animation speed",
  "慢速": "Slow",
  "快速": "Fast",
- "只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。": "Only changes how the Typefly pointer moves to its target. Your system pointer speed and safety confirmations are unchanged."
+ "只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。": "Only changes how the Typefly pointer moves to its target. Your system pointer speed and safety confirmations are unchanged.",
+  "请把「预览」、Keynote 或 Inkscape 的文档放在最前面，再打开向导并选择「指给我看」。": "Bring a Preview, Keynote or Inkscape document to the front, open the guide and choose Show Me.",
+  "实时读屏需要系统的「屏幕录制」权限，本次没有开始。": "Live reading needs Screen Recording permission in macOS. This session did not start.",
+  "只在本机观察这个窗口？": "Observe just this window on this Mac?",
+  "最长两分钟，每秒最多四帧。不录音，不上传，不保存。切换窗口、调整做法、按停止或关闭向导即结束。可以从菜单读取当前文字。": "For up to two minutes, at most four frames per second. No audio, uploads or saving in this feature. Stop from the menu, switch windows or modes, or close the guide to end. Read the latest text from the menu.",
+  "开始本机观察": "Start local observation",
+  "实时观察没有开始，或窗口已切换。没有分享画面。": "Live reading did not start or the window changed. No frames were shared.",
+  "还没有这个窗口的新画面。请保持窗口在前面，稍后再读。": "No recent frame from this window. Keep it in front and try again.",
+  "当前窗口文字（仅本机）": "Current window text (local only)",
+  "这帧没有识别到文字。": "No readable text in this frame.",
+  "停止本机实时读屏": "Stop local live reading",
+  "本机实时读屏…": "Local live window reading…",
+  "读取当前窗口文字": "Read current window text",
+  "正在本机观察任务窗口，点击可停止": "Observing the task window locally. Click to stop.",
+  "窗口画面已变化，或观察已停止。上一条提示已丢弃；需要时请点下一步重新查看。": "The window changed or observation stopped. The old hint was discarded. Choose Next for a fresh look."
 }
