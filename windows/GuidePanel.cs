@@ -35,7 +35,7 @@ internal sealed partial class GuidePanel : Form
     private readonly RoundButton fix = new(), recheck = new(), skip = new(), setup = new(), settings = new();
     // 右上角固定的两个：「结束」一直在（哪种样子都在同一个地方）；「暂停 / 继续」向导在操作、暂停了才有。「关闭」：结束以后那张小结
     private readonly RoundButton pause = new(), close = new();
-    private readonly RoundButton revise = new(), teach = new(), handOver = new();
+    private readonly RoundButton revise = new(), teach = new(), handOver = new(), holdPause = new();
     private readonly RoundButton goOn = new(), otherWay = new();
     // 长任务（0.10.0）的卡片：清单（开始 / 改清单 / 看原文）、等你放文件（继续 / 跳过这条）、卡住的一条（换个办法 / 再试一次 / 跳过这条）、接着做 / 不要了
     private readonly RoundButton[] cards = { new(), new(), new(), new() };
@@ -203,6 +203,7 @@ internal sealed partial class GuidePanel : Form
         pause.Text = L.T("暂停");
         revise.Text = L.T("改一下");
         teach.Text = L.T("这步教我");
+        holdPause.Text = L.T("暂停");
         handOver.Text = L.T("剩下的你帮我做");
         sound.Text = L.T("声音设置");
         goOn.Text = L.T("继续做");
@@ -340,9 +341,10 @@ internal sealed partial class GuidePanel : Form
         revise.Click += (_, _) => RevisePressed?.Invoke();
         teach.Click += (_, _) => TeachPressed?.Invoke();
         handOver.Click += (_, _) => HandOverPressed?.Invoke();
-        pause.Click += (_, _) => { if (paused) ResumePressed?.Invoke(); else PausePressed?.Invoke(); };
+        pause.Click += (_, _) => ToggleTaskPause();
+        holdPause.Click += (_, _) => PausePressed?.Invoke();
         notch.Clicked += () => Expand(true);
-        notch.TogglePressed += () => { if (paused) ResumePressed?.Invoke(); else PausePressed?.Invoke(); };
+        notch.TogglePressed += ToggleTaskPause;
         notch.EndPressed += () => EndPressed?.Invoke();
         collapseTimer.Tick += (_, _) => { collapseTimer.Stop(); AutoCollapse(); };
         SetupTuck();
@@ -367,13 +369,13 @@ internal sealed partial class GuidePanel : Form
             BeginInvoke(() => { if (listening && field.Text != heardText) TypedWhileListening?.Invoke(); });
         };
         sound.Click += (_, _) => OpenPressed?.Invoke("ms-settings:sound", false);
-        Controls.AddRange(new Control[] { title, hint, field, mic, attach, spinner, messageHost, expandAll, draft, change, keep, fill, run, copy, open, next, start, fix, recheck, skip, setup, settings, close, end, pause, revise, teach, handOver, sound, autoPick, goOn, otherWay, saveRecipe, openFolder, myRecipes, watchMe, history, lookTogether, footnote, modeHint, peek, download });
+        Controls.AddRange(new Control[] { title, hint, field, mic, attach, spinner, messageHost, expandAll, draft, change, keep, fill, run, copy, open, next, start, fix, recheck, skip, setup, settings, close, end, pause, revise, teach, handOver, holdPause, sound, autoPick, goOn, otherWay, saveRecipe, openFolder, myRecipes, watchMe, history, lookTogether, footnote, modeHint, peek, download });
         Controls.AddRange(modeButtons);
         Controls.AddRange(cards);
     }
 
     // end 也在这里（一样的字体、边框），但不排在下面那一排里：它固定在右上角
-    private Button[] Buttons => new[] { change, keep, fill, run, copy, open, next, start, fix, recheck, skip, setup, settings, close, end, revise, teach, handOver, sound, goOn, otherWay, saveRecipe, openFolder, download, lookTogether, cards[0], cards[1], cards[2], cards[3] };
+    private Button[] Buttons => new[] { change, keep, fill, run, copy, open, next, start, fix, recheck, skip, setup, settings, close, end, revise, teach, handOver, holdPause, sound, goOn, otherWay, saveRecipe, openFolder, download, lookTogether, cards[0], cards[1], cards[2], cards[3] };
     /// 做法按钮那一排右边的蓝字（还没提问时）
     private Button[] Links => new Button[] { watchMe, myRecipes, history };
     private bool LinksShown => !InTask;
@@ -706,7 +708,7 @@ internal sealed partial class GuidePanel : Form
     }
 
     /// 暂停了：「已暂停」+「继续」「结束」。expand：放下提问框（你按的暂停）；false：收着就只在小条上说（你在操作，不挡你）
-    public void ShowPaused(string text, string pillText, bool expand, bool canTeach = false)
+    public void ShowPaused(string text, string pillText, bool expand, bool canTeach = false, bool canHold = false)
     {
         paused = true;
         StylePause();
@@ -714,7 +716,8 @@ internal sealed partial class GuidePanel : Form
         shownButtons.Clear(); wideButton = null;
         openUrl = null;
         if (canTeach) shownButtons.Add(teach);
-        buttonsShown = canTeach;
+        if (canHold) shownButtons.Add(holdPause);
+        buttonsShown = canTeach || canHold;
         Relayout();
         pill = pendingPill;
         if (Collapsed && !expand) { ShowNotch(); return; }
@@ -730,6 +733,25 @@ internal sealed partial class GuidePanel : Form
         if (Visible) Relayout();
         if (Collapsed && notch.Visible) ShowNotch();
     }
+
+    // A held desktop task must not turn the ordinary dictation button into a
+    // recording path. This is not a new microphone feature.
+    internal void SetTaskHold(bool held) => mic.Enabled = !held;
+
+    private void ToggleTaskPause()
+    {
+        if (paused) ResumePressed?.Invoke();
+        else PausePressed?.Invoke();
+    }
+
+    internal void ClickTaskPauseForFixture(bool hold = false)
+    {
+        if (!Program.FixtureMode || !OffscreenReportFixture) throw new InvalidOperationException();
+        if (hold && shownButtons.Contains(holdPause)) PausePressed?.Invoke();
+        else if (!hold) ToggleTaskPause();
+    }
+
+    internal bool TaskMicDisabledForFixture => !mic.Enabled;
 
     public bool Paused => paused;
 

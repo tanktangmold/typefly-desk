@@ -33,8 +33,9 @@ internal static class AutoClick
 
     /// 「点」一下 window 里 at 这个位置（屏幕像素）：往那里的子窗口送移过去、按下、松开的消息，鼠标不动。
     /// 那个位置不在窗口里、或者那个程序的缩放跟屏幕对不上（老程序，Windows 替它换算坐标，位置会错）就不送
-    public static async Task<bool> PostClickAsync(IntPtr window, Point at)
+    public static async Task<bool> PostClickAsync(IntPtr window, Point at, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (window == IntPtr.Zero || !Native.VisibleBounds(window).Contains(at)) return false;
         var target = Native.DeepChildAt(window, at);
         if (target == IntPtr.Zero) return false;
@@ -48,8 +49,12 @@ internal static class AutoClick
         var pt = new Native.POINT { X = at.X, Y = at.Y };
         Native.ScreenToClient(target, ref pt);
         var lp = (IntPtr)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
+        ct.ThrowIfCancellationRequested();
         Native.PostMessage(target, Native.WM_MOUSEMOVE, IntPtr.Zero, lp);
-        await Task.Delay(40);
+        await Task.Delay(40, ct);
+        ct.ThrowIfCancellationRequested();
+        // Do not start a click after cancellation. Always send the release for
+        // a down already dispatched so the target's input state stays balanced.
         Native.PostMessage(target, Native.WM_LBUTTONDOWN, (IntPtr)Native.MK_LBUTTON, lp);
         await Task.Delay(70);
         Native.PostMessage(target, Native.WM_LBUTTONUP, IntPtr.Zero, lp);
@@ -77,8 +82,9 @@ internal static class AutoClick
     }
 
     /// 往在后面的窗口里送一个键（按下、字符、松开的消息），送到那个窗口里有光标的那一块。带 Ctrl、Alt、Shift 的送不了
-    public static async Task<bool> PostKeyAsync(IntPtr window, KeyPress k, Point? at)
+    public static async Task<bool> PostKeyAsync(IntPtr window, KeyPress k, Point? at, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (window == IntPtr.Zero || k.Ctrl || k.Alt || k.Shift) return false;
         var target = Native.FocusOf(window);
         if (target == IntPtr.Zero && at is { } p) target = Native.DeepChildAt(window, p);
@@ -86,6 +92,7 @@ internal static class AutoClick
         uint scan = Native.MapVirtualKey((uint)k.Vk, 0);
         var down = (IntPtr)(1 | (scan << 16) | (k.Extended ? 1u << 24 : 0));
         var up = (IntPtr)(unchecked((int)(1 | (scan << 16) | (k.Extended ? 1u << 24 : 0) | 0xC0000000)));
+        ct.ThrowIfCancellationRequested();
         Native.PostMessage(target, Native.WM_KEYDOWN, (IntPtr)k.Vk, down);
         // Chromium 的网页窗口自己会把按键翻成字符：再送 WM_CHAR 就打两遍（Enter 换两行、数字重复）
         if (k.Char is { } c && !Native.ClassName(target).StartsWith("Chrome_", StringComparison.Ordinal))

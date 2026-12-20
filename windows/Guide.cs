@@ -130,6 +130,7 @@ internal sealed partial class Guide
     private int sameSteps;                // 连着做了几次一模一样的一步
     private string lastScrollDir = "";
     private CancellationTokenSource? task;
+    private readonly TaskPauseGate pauseGate = new();
     private readonly Voice voice = new();
     private readonly System.Windows.Forms.Timer holdTimer = new() { Interval = 40 };
     private long hotkeyAt;                // 按下快捷键（双击 Ctrl 的第二下，或者 Ctrl+Alt+G）的时候
@@ -215,8 +216,8 @@ internal sealed partial class Guide
         panel.FileRemoved += RemoveFile;
         panel.NextPressed += UserPressedNext;
         panel.PausePressed += () => Pause(false);
-        panel.ResumePressed += Resume;
-        yieldTimer.Tick += (_, _) => YieldTick();
+        panel.ResumePressed += () => Resume(explicitClick: true);
+        yieldTimer.Tick += async (_, _) => await YieldTick();
         panel.EndPressed += End;
         panel.OpenPressed += Open;
         panel.Confirmed += Confirmed;
@@ -226,6 +227,7 @@ internal sealed partial class Guide
         panel.HandOverPressed += HandOver;
         panel.StartPressed += () =>
         {
+            if (pauseGate.Held) return;
             if (confirmingPlan) { confirmingPlan = false; StartPlan(); return; }
             if (!awaitingPlan) return;
             var typed = panel.FieldText.Trim();
@@ -425,6 +427,7 @@ internal sealed partial class Guide
     /// 一按下就在后台开麦克风（不丢开头的字）、载入语音模型：按住了就接着用；短按打开提问框以后它一打开就在听，也接着用
     public void HotkeyPressed(int key = 'G')
     {
+        if (pauseGate.Held) { panel.Expand(true); return; }   // No legacy hotkey prebuffer while held.
         LocalReportSpeech.Cancel();
         holdKey = key;
         if (voice.Listening && !holding) { StopListeningAndAsk(); return; }   // 点了麦克风在听：按一下就是说完了
@@ -462,6 +465,7 @@ internal sealed partial class Guide
     /// 提问框里的麦克风：点一下开始听，再点一下就问
     private void MicPressed()
     {
+        if (pauseGate.Held) return;
         if (voice.Listening) StopListeningAndAsk();
         else StartListening(false);
     }
@@ -479,7 +483,7 @@ internal sealed partial class Guide
     {
         // 还没打开、或者正在帮你做事：先回到提问的样子（要帮的是你现在看着的这个窗口）
         // 向导在等你回答问题：就是回答它，不重新开始
-        if (startingVoice || voiceStarting) return;
+        if (startingVoice || voiceStarting || pauseGate.Held) return;
         LocalReportSpeech.Cancel();
         startingVoice = true;
         try
@@ -491,9 +495,15 @@ internal sealed partial class Guide
         if (auto && !Voice.Ready) { Voice.DropEarly(); return; }
         panel.ShowListening(byKey, micName ?? "");
         Voice.Problem? problem;
+        var startedIn = pauseGate.Version;
         voiceStarting = true;
         try { problem = await voice.StartAsync(byKey && holding); }
         finally { voiceStarting = false; }
+        if (!Active || !pauseGate.Allows(startedIn))
+        {
+            if (voice.Listening) await voice.CancelAsync();
+            return;
+        }
         if (problem == null)
         {
             listenAt = Environment.TickCount64;
@@ -522,7 +532,9 @@ internal sealed partial class Guide
         levelTimer.Stop();
         panel.StopListening(transcribing: true);
         if (!Answering) panel.ShowBusy(L.T("听好了，转成文字…"));
+        var initiatedIn = pauseGate.Version;
         var text = await voice.StopAsync();
+        if (!Active || !pauseGate.Allows(initiatedIn)) return;
         LogListen(text.Length);
         panel.Transcribed();
         if (!Active) return;
@@ -876,7 +888,7 @@ internal sealed partial class Guide
     /// 「先不管，开始用」：回到提问
     private void BackToAsking()
     {
-        if (!Active) return;
+        if (pauseGate.Held || !Active) return;
         task?.Cancel();
         setupTimer.Stop();
         setupTotal = 0;
@@ -1010,6 +1022,8 @@ internal sealed partial class Guide
         scoring?.Cancel();
         task?.Cancel();
         task = null;
+        pauseGate.Advance(false);
+        ClearQueuedSteps();
         wheelTimer.Stop();
         frontTimer.Stop();
         setupTimer.Stop();
@@ -1017,9 +1031,10 @@ internal sealed partial class Guide
         pointingSwitch = null;
         holdTimer.Stop();
         holding = false;
-        if (voice.Listening) _ = voice.CancelAsync();
-        panel.StopListening();
-        paused = pausedByInput = looking = finished = false;
+        CancelListening();
+        panel.SetTaskHold(false);
+        paused = pausedByInput = looking = finished = doing = checkpointing = false;
+        preparingLongItem = null;
         yieldTimer.Stop();
         lastUrl = "";
         otherWays = 0;
@@ -1055,31 +1070,53 @@ internal sealed partial class Guide
     /// 向导在自己操作（「一起做」「帮我做」在做任务、在看、在点）：这时可以暂停；你在任务窗口里点、按键，它就先停下
     private bool Acting => Active && goal.Length > 0 && AutoWanted && fixing == null && !paused && panel.Busy;
 
-    /// 暂停：在看屏幕、问 AI、等下一步的，马上停；正在点、正在填的那一下做完再停（不会只填一半）
+    /// The visible Pause takes priority over automatic yield. Do not undo an
+    /// action already dispatched to Windows, or replay an old decision after Continue.
     private void Pause(bool byInput)
     {
-        if (!Active || goal.Length == 0 || paused) return;
+        if (!Busy || pauseGate.Held || (byInput && paused)) return;
+        pauseGate.Advance(!byInput);
         paused = true;
         pausedByInput = byInput;
+        ClearQueuedSteps();
         Log.Write(byInput ? "暂停：你在任务窗口里操作，向导先停下" : "暂停");
+        if (!byInput)
+        {
+            task?.Cancel();
+            yieldTimer.Stop();
+            wheelTimer.Stop();
+            panel.StopCountdown();
+            holdTimer.Stop();
+            holding = releasedEarly = false;
+            Voice.DropEarly();
+            CancelListening();
+            panel.SetTaskHold(true);
+            if (looking && !checkpointing) stepCount = Math.Max(0, stepCount - 1);
+            looking = doing = checkpointing = false;
+            ShowPaused();
+            return;
+        }
         if (looking)
         {
             looking = false;
             task?.Cancel();
-            stepCount--;
+            stepCount = Math.Max(0, stepCount - 1);
             ShowPaused();
             return;
         }
         if (!panel.Busy || !doing) { task?.Cancel(); ShowPaused(); return; }
         panel.ShowBusy(L.T("做完手上这一下就停…"));
-        PauseFallback();
+        PauseFallback(pauseGate.Version);
     }
 
-    /// 手上这一下 4 秒还没做完（或者做完没往下走）：不等了，直接停（填字那一下不会被打断，已经做完了）
-    private async void PauseFallback()
+    private async void PauseFallback(long version)
     {
         await Task.Delay(4000);
-        if (Active && paused && panel.Busy) { task?.Cancel(); ShowPaused(); }
+        if (Active && paused && pausedByInput && pauseGate.Allows(version) && panel.Busy)
+        {
+            task?.Cancel();
+            ShowPaused();
+        }
     }
 
     private void ShowPaused()
@@ -1092,7 +1129,8 @@ internal sealed partial class Guide
             // 你在用这个窗口：不放下面板、不抢你的窗口；你停手 3 秒就自己接着做
             bool web = IsBrowser(taskWindow) && taskWindow != ownWindow && lastUrl.Length > 0;
             var pillText = web ? L.T("你在用这个窗口：停手后我换到自己的窗口接着做") : L.T("你在用这个窗口：停手后我接着做");
-            panel.ShowPaused(pillText + "\n" + L.T("不用点什么；想马上接着做就点「继续」，不做了点「结束」。"), pillText, expand: false, canTeach: Mode == GuideMode.Goal);
+            panel.ShowPaused(pillText + "\n" + L.T("不用点什么；想马上接着做就点「继续」，不做了点「结束」。"),
+                             pillText, expand: false, canTeach: Mode == GuideMode.Goal, canHold: true);
             yieldTimer.Start();
             return;
         }
@@ -1106,18 +1144,21 @@ internal sealed partial class Guide
         h != IntPtr.Zero && Native.IsWindow(h) && Native.ClassName(h).StartsWith("Chrome_WidgetWin", StringComparison.Ordinal);
 
     /// 你在任务窗口里操作、向导让开了：你停手 3 秒（没按键、没点、没滚）就接着做
-    private async void YieldTick()
+    private async Task YieldTick()
     {
         if (!Active || !paused || !pausedByInput || movingWindow) { if (!movingWindow) yieldTimer.Stop(); return; }
         if (Environment.TickCount64 - Hooks.LastUserInput < 3000 || Native.IdleTime().TotalMilliseconds < 3000) return;
         yieldTimer.Stop();
+        var version = pauseGate.Version;
         if (IsBrowser(taskWindow) && taskWindow != ownWindow && lastUrl.Length > 0)
         {
             movingWindow = true;
             bool moved;
-            try { moved = await MoveToOwnWindowAsync(); }
+            var ct = Restart();
+            try { moved = await MoveToOwnWindowAsync(ct); }
+            catch (OperationCanceledException) { return; }
             finally { movingWindow = false; }
-            if (!Active || !paused) return;
+            if (!CanAutoResume(version) || !CurrentWork(ct)) return;
             if (!moved)
             {
                 // 开不了自己的窗口：还是等你点「继续」（不在你正在用的窗口里乱动）
@@ -1126,14 +1167,19 @@ internal sealed partial class Guide
                 return;
             }
         }
+        if (!CanAutoResume(version)) return;
         Log.Write("你停手了：接着做");
         Resume();
     }
 
     /// 在同一个浏览器里开一个向导自己的窗口（同一个网址、同一个登录），放在你正在用的窗口后面；以后就在它上面做
-    private async Task<bool> MoveToOwnWindowAsync()
+    private bool CanAutoResume(long version) =>
+        Active && paused && pausedByInput && pauseGate.Allows(version);
+
+    private async Task<bool> MoveToOwnWindowAsync(CancellationToken ct)
     {
-        if (!await OpenOwnWindowAsync(lastUrl, taskWindow)) return false;
+        if (!await OpenOwnWindowAsync(lastUrl, taskWindow, ct)) return false;
+        RequireCurrentWork(ct);
         history.Add($"The user was using the browser window, so the guide moved the task to its own new window of the same browser, opened at {lastUrl}. " +
                     "It runs in the background behind the user's window. Anything typed earlier but not yet saved on the old page is gone: check this page and redo it if needed.");
         Log.Write("换到自己的浏览器窗口，在你后面接着做");
@@ -1238,10 +1284,13 @@ internal sealed partial class Guide
     }
 
     /// 继续：先重新看一眼屏幕（暂停的时候可能变了），再接着做
-    private void Resume()
+    private void Resume(bool explicitClick = false)
     {
-        if (!Active || !paused) return;
+        bool wasHeld = pauseGate.Held;
+        if (!Active || !paused || (wasHeld && !explicitClick)) return;
         bool byInput = pausedByInput;
+        pauseGate.Advance(false);
+        panel.SetTaskHold(false);
         paused = pausedByInput = false;
         yieldTimer.Stop();
         panel.ClearPaused();
@@ -1249,16 +1298,50 @@ internal sealed partial class Guide
         if (!history.LastOrDefault("").StartsWith("The user was using the browser window"))
             history.Add(byInput ? "The guide paused because the user did something in the window themselves; the screen may have changed. Look again before acting."
                                 : "The user paused the guide for a while, then let it go on; the screen may have changed.");
+        if (wasHeld && RestorePausedPrompt()) return;
         buddy.State = CursorBuddy.Mood.Thinking;
         panel.ShowBusy(L.T("接着做…"));
+        if (pauseResumeFixture is { } syntheticResume) { syntheticResume(); return; }
         if (Mode == GuideMode.Goal && plan == null && !awaitingPlan && longTask == null) Later(0.2, MakePlan);
         else Later(0.3, LookAgain);
     }
 
-    /// 你又点了「下一步」、回答了问题、问了新的：就是要接着做，不再停着
+    // A pending question or approval is shown again without an automatic reply.
+    private bool RestorePausedPrompt()
+    {
+        if (confirmingPlan && plan is { } pending)
+        {
+            panel.ShowPlanConfirm(PlanText(pending));
+            return true;
+        }
+        if (awaitingPlan && plan is { } p && planAnswers.Count < p.Questions.Count)
+        {
+            AskPlanQuestion(allowAutomatic: false);
+            return true;
+        }
+        if (asking is { } question)
+        {
+            panel.ShowQuestion(history.Count + 1, question.Say, question.Options);
+            return true;
+        }
+        if (longTask is not { } l) return false;
+        if (l.Items.Count == 0) { StartLong("resume"); return true; }
+        if (!l.Started) { ShowLongChecklist(allowAutomatic: false); return true; }
+        if (preparingLongItem is int k) { RunLongItem(k); return true; }
+        if (l.Current >= 0 && l.Current < l.Items.Count && !l.Items[l.Current].Open)
+        {
+            if (l.FirstOpen >= 0) RunLongItem(l.FirstOpen);
+            else FinishLong();
+            return true;
+        }
+        return false;
+    }
+
+    /// Automatic yielding keeps its old resume behavior; a manual hold does not.
     private void Unpause()
     {
-        if (!paused) return;
+        if (!paused || pauseGate.Held) return;
+        pauseGate.Advance(false);
         paused = pausedByInput = false;
         panel.ClearPaused();
     }
@@ -1285,6 +1368,7 @@ internal sealed partial class Guide
 
     public void Ask(string text)
     {
+        if (pauseGate.Held) return;
         var q = text.Trim();
         if (q.Length == 0) return;
         if (askingWhy != null && !Active) { WhyStopped(q); return; }   // 结束后「为什么停？」打字回答
@@ -1469,8 +1553,10 @@ internal sealed partial class Guide
             if (files.Any(f => !f.Ready)) panel.ShowBusy(L.T("正在读你放入的文件…"));
             foreach (var f in files.ToList())
                 if (f.Reading is { } t) await t;
+            RequireCurrentWork(ct);
             foreach (var f in files.Where(f => f.Kind == "image" && f.Description.Length == 0).Take(Attachments.MaxDescribed).ToList())
             {
+                RequireCurrentWork(ct);
                 panel.ShowBusy(L.F("正在看照片「{0}」…", f.Name));
                 try { AskedAI++; await Attachments.DescribeAsync(f, goalShown, ct); described++; }
                 catch (OperationCanceledException) { throw; }
@@ -1512,6 +1598,7 @@ internal sealed partial class Guide
             shot = await Task.Run(() => ScreenShot.Capture(area, scale, only, only == IntPtr.Zero ? taskWindow : IntPtr.Zero), ct);
             var items = await ReadScreen(shot, fg, only, ct);
             ct.ThrowIfCancellationRequested();
+            RequireCurrentWork(ct);
             var made = await GuidePlanner.PlanAsync(goal, Describe(fg), shot, items, !front, covered, ct);
             ct.ThrowIfCancellationRequested();
             looking = false;
@@ -1542,7 +1629,7 @@ internal sealed partial class Guide
         catch (OperationCanceledException) { }
         catch (Exception e)
         {
-            if (ct.IsCancellationRequested) return;
+            if (!CurrentWork(ct)) return;
             Log.Write($"做计划出错：{(e is GuideException ? e.Message : e.ToString())}");
             buddy.State = CursorBuddy.Mood.Idle;
             ShowError(e);
@@ -1570,20 +1657,21 @@ internal sealed partial class Guide
     /// 开始前的问题一个一个问：点一个答案，或者打字、直接说
     private static string Recommended => L.T("（推荐）");
 
-    private void AskPlanQuestion()
+    private void AskPlanQuestion(bool allowAutomatic = true)
     {
+        if (pauseGate.Held) return;
         if (plan is not { } p || planAnswers.Count >= p.Questions.Count) { ConfirmPlan(); return; }
         var q = p.Questions[planAnswers.Count];
         // 不回的时候「直接做」：问题都按向导自己的判断来
-        if (Prefs.AutoWait == 2 && AutoAnswers == null) { Log.Write("帮我做：直接做，问题按默认"); StartPlan(); return; }
+        if (allowAutomatic && Prefs.AutoWait == 2 && AutoAnswers == null) { Log.Write("帮我做：直接做，问题按默认"); StartPlan(); return; }
         // 第一个答案是向导推荐的：标出来；不回答的时候就按推荐的做
         var shownOptions = q.Options.Select((o, i) => i == 0 && q.Options.Count > 1 ? o + Recommended : o).ToList();
         panel.ShowPlan(PlanText(p), planAnswers.Count + 1, p.Questions.Count, q.Text, shownOptions);
-        if (Prefs.AutoWait == 1) panel.CountDown(q.Options.Count > 0 ? L.T("不回答就按推荐的做") : L.T("不回答，直接开始"), AutoSeconds);
+        if (allowAutomatic && Prefs.AutoWait == 1) panel.CountDown(q.Options.Count > 0 ? L.T("不回答就按推荐的做") : L.T("不回答，直接开始"), AutoSeconds);
         panel.FocusField();
-        if (AutoAnswers is { } a) { Later(1.0, () => Ask(AutoChoice(a, q.Options))); return; }
+        if (allowAutomatic && AutoAnswers is { } a) { Later(1.0, () => Ask(AutoChoice(a, q.Options))); return; }
         Waiting?.Invoke(panel.CurrentMessage);
-        ListenForAnswer();
+        if (allowAutomatic) ListenForAnswer();
     }
 
     /// 测试：「--answers 1」= 点第 1 个答案；别的就当打的字
@@ -1603,6 +1691,7 @@ internal sealed partial class Guide
 
     private void StartPlan()
     {
+        if (pauseGate.Held) return;
         awaitingPlan = false;
         if (voice.Listening) _ = voice.CancelAsync();
         panel.StopListening();
@@ -1755,6 +1844,7 @@ internal sealed partial class Guide
 
     private void UserPressedNext()
     {
+        if (pauseGate.Held) return;
         Unpause();
         if (current?.Say is { } say) { history.Add(say + " (the user pressed Next)"); doneSays.Add(say); }
         LookAgain();
@@ -1822,7 +1912,7 @@ internal sealed partial class Guide
     /// follow：打开的是这一步要去的设置页，打开后接着看下一步
     private void Open(string url, bool follow)
     {
-        if (!url.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase)) return;
+        if (pauseGate.Held || !url.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase)) return;
         lastActionTicks = Environment.TickCount64;
         try
         {
@@ -1839,8 +1929,23 @@ internal sealed partial class Guide
         Later(2.0, LookAgain);
     }
 
+    private bool CurrentWork(CancellationToken ct) =>
+        Active && pauseGate.Allows(ct, task?.Token ?? default);
+
+    private void RequireCurrentWork(CancellationToken ct)
+    {
+        if (!CurrentWork(ct)) throw new OperationCanceledException(ct);
+    }
+
+    private void ClearQueuedSteps()
+    {
+        queued.Clear();
+        queuedItems = new();
+    }
+
     private CancellationToken Restart()
     {
+        if (pauseGate.Held) return new CancellationToken(canceled: true);
         task?.Cancel();
         task = new CancellationTokenSource();
         return task.Token;
@@ -1851,7 +1956,7 @@ internal sealed partial class Guide
         var ct = Restart();
         try { await Task.Delay(TimeSpan.FromSeconds(seconds), ct); }
         catch (OperationCanceledException) { return; }
-        work();
+        if (CurrentWork(ct)) work();
     }
 
     private IntPtr Foreground()
@@ -1993,8 +2098,10 @@ internal sealed partial class Guide
         {
             looking = true;
             if (await TryLocalExplorerSelection(ct)) return;
+            RequireCurrentWork(ct);
             shot = await Task.Run(() => ScreenShot.Capture(area, scale, only, only == IntPtr.Zero ? taskWindow : IntPtr.Zero), ct);
             var items = await ReadScreen(shot, fg, only, ct);
+            RequireCurrentWork(ct);
             lastItems = items;
             // 省 token：控件列表读得全（12 个以上有名字的控件）时，图缩小到最长边 1024（AI 主要看列表，图只用来对位置）
             int named = items.Count(i => i.IsControl && i.Name.Length > 0);
@@ -2017,7 +2124,7 @@ internal sealed partial class Guide
             if (AutoWanted) goalNow += $"\n(This is step {n}.)";
             if (AppNotes.For(Native.WindowText(fg)) is { } notes) goalNow += "\nNotes about this app (may be out of date; trust the screen): " + notes;
             // 省 token：AI 上一次已经说了这一屏接下来要填的框，上一下生效了：照着做，不再问 AI
-            GuideStep? step = AutoWanted && noChangeRun == 0 && fixing == null ? NextQueued(shot, items) : null;
+            GuideStep? step = AutoWanted && noChangeRun == 0 && fixing == null ? NextQueued(shot, items, ct) : null;
             bool queuedStep = step != null;
             // 按做法做：下一步对得上屏幕上的控件，就在本机照着做，不问 AI
             if (step == null && recipeRun != null && AutoWanted && noChangeRun == 0 && fixing == null) step = NextFromRecipe(shot, items, fg);
@@ -2051,12 +2158,8 @@ internal sealed partial class Guide
                     }
                 }
                 step ??= await GuideBrain.NextStepAsync(goalNow, historyNow, Describe(fg), shot, items, !front, covered, Mode, ct);
-                if (AutoWanted && step.Kind is StepKind.Type or StepKind.Change && !step.Done)
-                {
-                    foreach (var t in step.Then) queued.Enqueue(t);
-                    queuedItems = items;
-                    if (queued.Count > 0) Log.Write($"AI 一次给了 {queued.Count + 1} 步（同一屏的几个框）");
-                }
+                RequireCurrentWork(ct);
+                QueueSiblings(step, items, ct);
             }
             ct.ThrowIfCancellationRequested();
             looking = false;
@@ -2079,6 +2182,7 @@ internal sealed partial class Guide
                       $"{(front ? "" : covered ? "，在后台（整个被挡住）" : "，在后台")}；屏幕上 {items.Count} 项");
             if (step.Target is { } acted) lastActedBox = acted;
             StepShown?.Invoke(step, shot, items);
+            RequireCurrentWork(ct);
             if (IsBrowser(fg) && FullBrowserUrl(items) is { Length: > 0 } seenUrl) lastUrl = seenUrl;
             if (record is { } rec)
             {
@@ -2184,6 +2288,7 @@ internal sealed partial class Guide
 
     private void Show(GuideStep step)
     {
+        if (!Active || pauseGate.Held) return;
         current = step;
         buddy.State = CursorBuddy.Mood.Idle;
         int number = history.Count + 1;
@@ -2499,8 +2604,9 @@ internal sealed partial class Guide
     }
 
     /// 试验：把文件交给网页上的「选择文件」框。只交你给的文件（放进来的、问题里给了路径的、你给的文件夹里面的）
-    private async Task WebFilesStep(GuideStep step, WebRef picker, string wanted)
+    private async Task WebFilesStep(GuideStep step, WebRef picker, string wanted, CancellationToken ct)
     {
+        RequireCurrentWork(ct);
         var paths = new List<string>();
         foreach (var part in (wanted ?? "").Split(new[] { '\n', '|', ';' }, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -2520,8 +2626,8 @@ internal sealed partial class Guide
             return;
         }
         var acted = await Web.FilesAsync(picker, paths);
+        RequireCurrentWork(ct);
         Log.Write($"网页扩展：选文件 {acted.Did}（{paths.Count} 个）");
-        if (!Active) return;
         if (!acted.Ok)
         {
             PointAgain(step, step.Target ?? Rectangle.Empty, L.T("（这里向导选不了文件，你自己点一下）"));
@@ -2535,7 +2641,8 @@ internal sealed partial class Guide
         if (step.Done) { Finish(); return; }
         buddy.State = CursorBuddy.Mood.Thinking;
         panel.ShowBusy(L.T("好，看下一步…"));
-        await Task.Delay(600);
+        await Task.Delay(600, ct);
+        RequireCurrentWork(ct);
         LookAgain();
     }
 
@@ -2558,11 +2665,12 @@ internal sealed partial class Guide
         try
         {
             await Task.Delay(TaskInFront() ? 800 : 250, ct);
-            if (!Active) return;
+            RequireCurrentWork(ct);
             if (Refusal(false) is { } note) { PointAgain(step, target, note); return; }
             bool front = TaskInFront();
             var at = Mid(target);
             if (front) await buddy.FlyToAsync(at, ct);
+            RequireCurrentWork(ct);
             ClearPoint();
             // 上一下点的是同一块、屏幕没变（或者 AI 又让点同一块）：多半点在了空白处，这次点里面的链接、按钮或字
             bool inner = !lastOpenBox.IsEmpty && Overlaps(lastOpenBox, target) && (noChangeRun > 0 || lastOpenSay == step.Say);
@@ -2570,15 +2678,16 @@ internal sealed partial class Guide
             // 试验：网页上的「选择文件」框：不点开系统的打开文件窗口，直接把你给的文件交给它（不按上传、提交）
             if (step.Element is WebRef { Kind: "file picker" } picker)
             {
-                await WebFilesStep(step, picker, step.Text);
+                await WebFilesStep(step, picker, step.Text, ct);
                 return;
             }
             var acted = await Uia.OpenAsync(step.Element, at, taskWindow, front, inner);
+            RequireCurrentWork(ct);
             Log.Write($"自动点：{acted.Did}（{acted.How}）");
             lastOpenBox = target;
             lastOpenSay = step.Say;
-            acted = await PostIfNeeded(acted, at);
-            if (!Active) return;
+            acted = await PostIfNeeded(acted, at, ct);
+            RequireCurrentWork(ct);
             if (acted.Did == Did.Gone && step.Element != null && goneRetries++ < 1)
             {
                 // 读完屏幕以后页面又变了，那个东西不在了：再看一眼
@@ -2600,10 +2709,11 @@ internal sealed partial class Guide
             buddy.State = CursorBuddy.Mood.Thinking;
             panel.ShowBusy(L.T("好，看下一步…"));
             await Task.Delay(1100, ct);
+            RequireCurrentWork(ct);
             LookAgain();
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { Failed(e); }
+        catch (Exception e) { if (CurrentWork(ct)) Failed(e); }
     }
 
     /// 按一个键（回车、Tab、Esc、方向键、Ctrl+S…）：窗口在最前面时先把光标放进那个框、再按；
@@ -2620,12 +2730,14 @@ internal sealed partial class Guide
         try
         {
             await Task.Delay(TaskInFront() ? 700 : 250, ct);
-            if (!Active) return;
+            RequireCurrentWork(ct);
             if (KeyPress.Parse(step.Text) is not { } key) { ShowManual(step, number); return; }
             // 真的按键只在任务窗口在前面、你也没在动键盘鼠标时（不然键会打进你正在用的窗口）；别的时候往那个窗口里送按键消息
             bool front = TaskInFront() && await UserQuietAsync(ct);
+            var tab = Web.Trial ? await Web.TabForWindowAsync(taskWindow) : null;
+            RequireCurrentWork(ct);
             bool sent;
-            if (Web.Trial && await Web.TabForWindowAsync(taskWindow) is long keyTab && WebKey(key) is { } webKey)
+            if (tab is long keyTab && WebKey(key) is { } webKey)
             {
                 // 试验：网页里叫扩展按（不动键盘、窗口在后面也行）
                 sent = await Web.KeyAsync(step.Element as WebRef, keyTab, webKey);
@@ -2634,12 +2746,13 @@ internal sealed partial class Guide
             else if (front && Native.BelongsTo(Native.GetForegroundWindow(), taskWindow))
             {
                 if (step.Element != null) await Uia.FocusAsync(step.Element);
+                RequireCurrentWork(ct);
                 if (Native.BelongsTo(Native.GetForegroundWindow(), taskWindow)) { AutoClick.Press(key); sent = true; }
-                else sent = await AutoClick.PostKeyAsync(taskWindow, key, step.Center);
+                else sent = await AutoClick.PostKeyAsync(taskWindow, key, step.Center, ct);
             }
-            else sent = await AutoClick.PostKeyAsync(taskWindow, key, step.Center);
+            else sent = await AutoClick.PostKeyAsync(taskWindow, key, step.Center, ct);
             Log.Write($"自动按键：{key.Name}（{(front ? "在前面" : "在后台")}，{(sent ? "按了" : "按不了")}）");
-            if (!Active) return;
+            RequireCurrentWork(ct);
             if (!sent && TryAnotherWay(step, "后台按不了这个键",
                     $"the guide could not press {key.Name} in that window in the background. Do it another way: click the button that does the same (a Save, OK, Search or Next button), or choose the item by clicking it."))
                 return;
@@ -2658,18 +2771,22 @@ internal sealed partial class Guide
             buddy.State = CursorBuddy.Mood.Thinking;
             panel.ShowBusy(L.T("好，看下一步…"));
             await Task.Delay(1100, ct);
+            RequireCurrentWork(ct);
             LookAgain();
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { Failed(e); }
+        catch (Exception e) { if (CurrentWork(ct)) Failed(e); }
     }
 
     /// UI Automation 叫不动、那个位置上看过没问题：往窗口里送一下点击（鼠标不动）
-    private async Task<Acted> PostIfNeeded(Acted acted, Point at)
+    private async Task<Acted> PostIfNeeded(Acted acted, Point at, CancellationToken ct)
     {
+        RequireCurrentWork(ct);
         if (acted.Ok || !acted.CanPost || taskWindow == IntPtr.Zero) return acted;
         if (!acted.At.IsEmpty) at = acted.At;
-        bool posted = await AutoClick.PostClickAsync(taskWindow, at);
+        bool posted = postPauseFixture is { } post
+            ? await post(taskWindow, at, ct)
+            : await AutoClick.PostClickAsync(taskWindow, at, ct);
         Log.Write($"自动点：{(posted ? "送了点击消息" : "送不了点击消息")}");
         return posted ? new Acted(Did.Done, "posted click") : acted;
     }
@@ -2682,13 +2799,14 @@ internal sealed partial class Guide
         try
         {
             await Task.Delay(TaskInFront() ? 800 : 250, ct);
-            if (!Active) return;
+            RequireCurrentWork(ct);
             if (Refusal(true) is { } note) { PointAgain(step, target, note); return; }
             var at = Mid(target);
             ClearPoint();
             current = null;
             Log.Write($"自动滚动：{step.Scroll}");
             var (acted, before, after) = await Uia.ScrollAsync(step.Element, at, taskWindow, step.Scroll);
+            RequireCurrentWork(ct);
             bool moved;
             if (acted.Ok)
             {
@@ -2703,6 +2821,7 @@ internal sealed partial class Guide
                 var shotBefore = ScreenShot.Thumb(region, window);
                 await AutoClick.PostWheelAsync(window, at, step.Scroll, ct);
                 await Task.Delay(700, ct);
+                RequireCurrentWork(ct);
                 var shotAfter = ScreenShot.Thumb(region, window);
                 moved = !Shot.Same(shotBefore, shotAfter);
                 Log.Write($"自动滚动：滚轮消息（{acted.How}），{(moved ? "动了" : "没动")}");
@@ -2733,7 +2852,7 @@ internal sealed partial class Guide
             LookAgain();
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { Failed(e); }
+        catch (Exception e) { if (CurrentWork(ct)) Failed(e); }
     }
 
     /// 比「动没动」的那一块：整个窗口，去掉右边、下边滚动条那一条（Windows 11 的滚动条一滚就冒出来）
@@ -2749,7 +2868,7 @@ internal sealed partial class Guide
     /// 改设置前问过你：「改」就替你改（开关、单选、按钮；下拉框：选那一项，再看一眼改好没有）；「不改」就停下
     private async void Confirmed(bool yes)
     {
-        if (current is not { Target: { } t } step) return;
+        if (pauseGate.Held || current is not { Target: { } t } step) return;
         current = null;
         ClearPoint();
         if (!yes)
@@ -2766,12 +2885,14 @@ internal sealed partial class Guide
             panel.ShowBusy(L.T("正在改…"));
             var at = Mid(t);
             if (TaskInFront()) await buddy.FlyToAsync(at, ct);
+            RequireCurrentWork(ct);
             var acted = step.Choose.Length == 0
                 ? await Uia.ChangeAsync(step.Element, at, taskWindow)
                 : await Uia.PickAsync(step.Element, at, taskWindow, step.Choose);
+            RequireCurrentWork(ct);
             Log.Write($"改设置：{acted.Did}（{acted.How}）");
-            if (step.Choose.Length == 0) acted = await PostIfNeeded(acted, at);
-            if (!Active) return;
+            if (step.Choose.Length == 0) acted = await PostIfNeeded(acted, at, ct);
+            RequireCurrentWork(ct);
             if (!acted.Ok)
             {
                 PointAgain(step, t, acted.How == "choice not found"
@@ -2787,15 +2908,18 @@ internal sealed partial class Guide
             {
                 if (step.Choose.Length == 0) { Finish(); return; }
                 await Task.Delay(500, ct);
-                if (await Uia.ShowsAsync(step.Choose, step.Element, at, taskWindow)) { Finish(L.F("好了 ✓ 已改成「{0}」", step.Choose)); return; }
+                var shows = await Uia.ShowsAsync(step.Choose, step.Element, at, taskWindow);
+                RequireCurrentWork(ct);
+                if (shows) { Finish(L.F("好了 ✓ 已改成「{0}」", step.Choose)); return; }
             }
             // 还没到，或者没看到改好：再看一眼
             panel.ShowBusy(L.T("好，看下一步…"));
             await Task.Delay(1100, ct);
+            RequireCurrentWork(ct);
             LookAgain();
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { Failed(e); }
+        catch (Exception e) { if (CurrentWork(ct)) Failed(e); }
     }
 
     // MARK: 打字的一步：AI 写好字，你说「填进去」才填；发送你自己按
@@ -2813,7 +2937,7 @@ internal sealed partial class Guide
     /// 不按回车、不点发送
     private async void Fill()
     {
-        if (current is not { } step || step.Text.Length == 0) return;
+        if (pauseGate.Held || current is not { } step || step.Text.Length == 0) return;
         int number = history.Count + 1;
         var ct = Restart();
         try
@@ -2825,8 +2949,9 @@ internal sealed partial class Guide
             if (DateSegments(step) is { } segs)
             {
                 TypingStarted?.Invoke();
-                var got = await FillDateAsync(segs);
-                if (!Active) return;
+                RequireCurrentWork(ct);
+                var got = await FillDateAsync(segs, ct);
+                RequireCurrentWork(ct);
                 if (got != null)
                 {
                     current = null;
@@ -2839,6 +2964,7 @@ internal sealed partial class Guide
                     buddy.State = CursorBuddy.Mood.Thinking;
                     panel.ShowBusy(L.T("日期填好了，看下一步…"));
                     await Task.Delay(700, ct);
+                    RequireCurrentWork(ct);
                     LookAgain();
                     return;
                 }
@@ -2846,11 +2972,12 @@ internal sealed partial class Guide
             bool front = TaskInFront();
             var at = step.Target is { } t ? Mid(t) : Point.Empty;
             // 试验：往网页的「选择文件」框里「打」路径：当成选这个文件
-            if (step.Element is WebRef { Kind: "file picker" } picker) { await WebFilesStep(step, picker, step.Text); return; }
+            if (step.Element is WebRef { Kind: "file picker" } picker) { await WebFilesStep(step, picker, step.Text, ct); return; }
             if (front && !at.IsEmpty) await buddy.FlyToAsync(at, ct);
+            RequireCurrentWork(ct);
             var field = await Uia.FieldAsync(step.Element, at, taskWindow, front);
             Log.Write($"填字：{field.Did}（{field.How}）");
-            if (!Active) return;
+            RequireCurrentWork(ct);
             if (field.Did == Did.Refused)
             {
                 ShowType(step, number, L.T("（这是密码框，向导不替你填）"));
@@ -2873,6 +3000,7 @@ internal sealed partial class Guide
             if (step.Find.Length > 0)
             {
                 var now = await Uia.TextOfAsync(box) ?? "";
+                RequireCurrentWork(ct);
                 int at2 = FindLoose(now, step.Find, out int len);
                 if (at2 < 0)
                 {
@@ -2891,31 +3019,41 @@ internal sealed partial class Guide
             var check = step.Find.Length > 0 ? step.Text : fillText;
             // 先记下其他框里的字：填完核对，填错了地方就改回去（只改要改的那一个框）
             var others = await Uia.SnapshotFieldsAsync(taskWindow, box);
+            RequireCurrentWork(ct);
             bool ok = false;
             TypingStarted?.Invoke();
+            RequireCurrentWork(ct);
             // 测试副本不动剪贴板、不按 Ctrl+V（剪贴板是你和测试共用的）
-            if (!Log.IsTestCopy && field.Focused && TaskInFront() && await UserQuietAsync(CancellationToken.None) && Native.BelongsTo(Native.GetForegroundWindow(), taskWindow))
+            if (!Log.IsTestCopy && field.Focused && TaskInFront() && await UserQuietAsync(ct) && Native.BelongsTo(Native.GetForegroundWindow(), taskWindow))
             {
                 // 粘贴：网页（React、Vue）当成你自己打的字，保存时才认。整段一下子进去；
-                // 这时你按了「结束」也等它落定、核对完再停（框里不会留半截字）
+                // Once sent, a paste is atomic here. A later hold prevents new
+                // effects, not completion of input already handed to Windows.
+                RequireCurrentWork(ct);
                 CopyText(fillText);
+                RequireCurrentWork(ct);
                 if (Native.BelongsTo(Native.GetForegroundWindow(), taskWindow) && Environment.TickCount64 - Hooks.LastUserInput >= 1000)
                 {
                     AutoClick.SelectAllAndPaste();
-                    await Task.Delay(600, CancellationToken.None);
+                    await Task.Delay(600, ct);
+                    RequireCurrentWork(ct);
                     ok = await Uia.HasTextAsync(box, check);
                 }
                 Log.Write($"填字：粘贴{(ok ? "好了" : "没看到字")}");
             }
-            if (!ok && Active)
+            RequireCurrentWork(ct);
+            if (!ok)
             {
-                ok = await Uia.SetTextAsync(box, fillText) && await Uia.HasTextAsync(box, check);
+                var set = await Uia.SetTextAsync(box, fillText);
+                RequireCurrentWork(ct);
+                ok = set && await Uia.HasTextAsync(box, check);
                 Log.Write($"填字：直接设字{(ok ? "好了" : "没成")}");
             }
-            // 字跑进了别的框：改回原样（结束了也照样改回，不留在不该在的地方）
+            RequireCurrentWork(ct);
+            // A paused/replaced task must not overwrite edits through late cleanup.
             var stray = await Uia.UndoStrayAsync(others, step.Text);
             if (stray.Count > 0) Log.Write($"填字：另外 {stray.Count} 个框也被填进了字，已经改回原样");
-            if (!Active) { Log.Write($"填字：填{(ok ? "好了" : "没成")}以后向导已经结束，不再往下做"); return; }
+            RequireCurrentWork(ct);
             if (!ok && TryAnotherWay(step, "填不进去",
                     "the text did not go into that box. Click the box first (\"open\") and then type, or use another box or way."))
                 return;
@@ -2942,10 +3080,11 @@ internal sealed partial class Guide
             buddy.State = CursorBuddy.Mood.Thinking;
             panel.ShowBusy(L.T("填好了，看下一步…"));
             await Task.Delay(900, ct);
+            RequireCurrentWork(ct);
             LookAgain();
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { Failed(e); }
+        catch (Exception e) { if (CurrentWork(ct)) Failed(e); }
     }
 
     /// 要填的是日期、目标旁边有「年 / 月 / 日」几段数字框：返回每一段和要打的数字（年四位，月、日两位）
@@ -2974,23 +3113,32 @@ internal sealed partial class Guide
 
     /// 一段一段填日期：点进那一段（UI Automation 设焦点），往窗口里送数字键（不动鼠标、窗口在后面也行），最后读回来。
     /// 填好了返回「2027-02-01」这样的字；没填上返回 null（接着用平常的办法）
-    private async Task<string?> FillDateAsync((Item Part, string Digits)[] segs)
+    private async Task<string?> FillDateAsync((Item Part, string Digits)[] segs, CancellationToken ct)
     {
         // 放光标进那一段会把窗口叫到前面：任务窗口在后面（你在用别的窗口）时不这样填，用平常的办法
-        if (!TaskInFront() || !await UserQuietAsync(CancellationToken.None)) { Log.Write("填日期：任务窗口在后面，不放光标进去"); return null; }
+        if (!TaskInFront() || !await UserQuietAsync(ct)) { Log.Write("填日期：任务窗口在后面，不放光标进去"); return null; }
         // 先按键：只送按键（WM_KEYDOWN/UP），字由窗口自己的消息循环翻成字符；再送 WM_CHAR 会打两遍（2027 → 220022）
         foreach (var (part, digits) in segs)
         {
+            RequireCurrentWork(ct);
             if (!await Uia.FocusAsync(part.Element!)) { Log.Write("填日期：点不进那一段"); return null; }
-            await Task.Delay(120);
+            await Task.Delay(120, ct);
             foreach (var c in digits)
-                await AutoClick.PostKeyAsync(taskWindow, new KeyPress(c.ToString(), 0x30 + (c - '0'), false, false, false, null, false), Mid(part.Box));
-            await Task.Delay(150);
+            {
+                RequireCurrentWork(ct);
+                await AutoClick.PostKeyAsync(taskWindow, new KeyPress(c.ToString(), 0x30 + (c - '0'), false, false, false, null, false), Mid(part.Box), ct);
+            }
+            await Task.Delay(150, ct);
         }
+        RequireCurrentWork(ct);
         if (await DateReadBack(segs) is { } typed) { Log.Write("填日期：按键填好了"); return typed; }
         // 按键没成：每一段直接设数值（UI Automation 的范围值）
         foreach (var (part, digits) in segs)
+        {
+            RequireCurrentWork(ct);
             await Uia.SetTextAsync(part.Element!, int.Parse(digits).ToString());
+        }
+        RequireCurrentWork(ct);
         if (await DateReadBack(segs) is { } set) { Log.Write("填日期：直接设值填好了"); return set; }
         return null;
     }
@@ -3057,16 +3205,17 @@ internal sealed partial class Guide
 
     private async void RunCommand()
     {
-        if (current is not { } step || step.Kind != StepKind.Command || step.Command.Length == 0) return;
+        if (pauseGate.Held || current is not { } step || step.Kind != StepKind.Command || step.Command.Length == 0) return;
         if (Commands.Blocked(step.Command) != null) return;
         var ct = Restart();
         try
         {
             buddy.State = CursorBuddy.Mood.Thinking;
             panel.ShowBusy(L.T("正在运行…（在后台，不开窗口）"));
+            RequireCurrentWork(ct);
             var r = await Commands.RunAsync(step.Command, Commands.Timeout, ct);
             Log.Write($"运行命令：{step.Command.Length} 个字，{(r.TimedOut ? "30 秒没跑完，停了" : $"退出码 {r.Exit}")}，输出 {r.Output.Length} 个字");
-            if (!Active) return;
+            RequireCurrentWork(ct);
             current = null;
             lastActionTicks = Environment.TickCount64;
             var result = r.TimedOut ? "it did not finish in 30 seconds and was stopped" : $"it exited with code {r.Exit}";
@@ -3075,10 +3224,11 @@ internal sealed partial class Guide
                         $"it printed: {(r.Output.Length > 0 ? Commands.Cap(r.Output) : "(nothing)")})");
             panel.ShowBusy(L.T("运行好了，看下一步…"));
             await Task.Delay(500, ct);
+            RequireCurrentWork(ct);
             LookAgain();
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { Failed(e); }
+        catch (Exception e) { if (CurrentWork(ct)) Failed(e); }
     }
 
     private static void CopyText(string text)
@@ -3303,6 +3453,7 @@ internal sealed partial class Guide
     /// 「写文件」这一步：写进成果文件夹，接着做
     private async void SaveFileStep(GuideStep step, int number)
     {
+        if (pauseGate.Held) return;
         current = null;
         ClearPoint();
         if (!AutoWanted)
@@ -3310,8 +3461,10 @@ internal sealed partial class Guide
             ShowManual(step, number, L.T("（「指给我看」不写文件：换成「一起做」或「帮我做」，向导就把它写进成果文件夹）"));
             return;
         }
+        var ct = Restart();
         try
         {
+            RequireCurrentWork(ct);
             var dir = OutputDir();
             var name = step.Field;
             // 你点名的文件夹：写进那里（不覆盖）；别的地方一律写进成果文件夹
@@ -3322,8 +3475,8 @@ internal sealed partial class Guide
                 name = Path.GetFileName(name);
             }
             // PDF 要等 Edge 在后台打印几秒：不卡住面板
-            var path = await Task.Run(() => Outputs.Write(dir, name, step.Text));
-            if (!Active) return;
+            var path = await Task.Run(() => { ct.ThrowIfCancellationRequested(); return Outputs.Write(dir, name, step.Text); }, ct);
+            RequireCurrentWork(ct);
             outputs.Add(path);
             int lines = step.Text.Split('\n').Count(l => l.Trim().Length > 0);
             Log.Write($"写了一个文件（{Path.GetExtension(path)}，{lines} 行）");
@@ -3332,8 +3485,10 @@ internal sealed partial class Guide
             history.Add(step.Say + $" (the guide wrote {Path.GetFileName(path)} with {lines} lines into the output folder; its content:\n<file>\n{shown}\n</file>)");
             doneSays.Add(step.Say);
         }
+        catch (OperationCanceledException) { return; }
         catch (Exception e)
         {
+            if (!CurrentWork(ct)) return;
             Log.Write($"写文件出错 0x{e.HResult:X8}");
             history.Add(step.Say + " (the guide could not write the file)");
         }
@@ -3345,6 +3500,7 @@ internal sealed partial class Guide
     /// 工具：读整页的字（看不见的部分也读，不滚、不截图）；在向导自己的浏览器窗口里开网页（在你的窗口后面）
     private async void ToolStep(GuideStep step, int number)
     {
+        if (pauseGate.Held) return;
         current = null;
         ClearPoint();
         if (!AutoWanted)
@@ -3361,7 +3517,7 @@ internal sealed partial class Guide
             {
                 AskedAI++;
                 var found = await HostAI.SearchAsync(step.Text, goalShown, ct);
-                ct.ThrowIfCancellationRequested();
+                RequireCurrentWork(ct);
                 if (found is not { } f)
                 {
                     Log.Write("上网搜：这个 AI 服务不会搜");
@@ -3397,7 +3553,7 @@ internal sealed partial class Guide
                 {
                     var f = Attachments.Start(path);
                     if (f.Reading is { } reading) await reading;
-                    ct.ThrowIfCancellationRequested();
+                    RequireCurrentWork(ct);
                     if (f.Kind == "image")
                     {
                         AskedAI++;
@@ -3412,32 +3568,35 @@ internal sealed partial class Guide
             else if (step.Kind == StepKind.OpenPage && OpenPageForTest is { } fakeOpen)
             {
                 // 测试（--long-test）：模拟的浏览器
-                if (longTask != null) await LongNote(taskWindow);
+                if (longTask != null) await LongNote(taskWindow, ct: ct);
+                RequireCurrentWork(ct);
                 var opened = fakeOpen(step.Text);
                 bool ok = opened != IntPtr.Zero;
                 if (ok) SwitchTask(opened);
                 history.Add(step.Say + (ok ? $" (the guide opened {step.Text} in its own browser window, behind the user's window; the next look shows it)" : " (the page did not open)"));
-                if (ok) { lastUrl = step.Text; if (longTask != null) await LongNote(taskWindow, step.Text, spot: false); }
+                if (ok) { lastUrl = step.Text; if (longTask != null) await LongNote(taskWindow, step.Text, spot: false, ct: ct); }
             }
             else if (step.Kind == StepKind.OpenPage && Web.Trial && await Web.TabForWindowAsync(taskWindow) is long nearTab)
             {
                 // 长任务：要开新的一页了，先记下这一页看到哪（回来时滚回这里）
-                if (longTask != null) await LongNote(taskWindow);
+                if (longTask != null) await LongNote(taskWindow, ct: ct);
                 // 试验：有扩展：在任务窗口里新开一个标签页（窗口不拉到前面），之后照样按编号点、填、滚
+                RequireCurrentWork(ct);
                 bool ok = await Web.OpenTabAsync(step.Text, nearTab);
-                ct.ThrowIfCancellationRequested();
+                RequireCurrentWork(ct);
                 Log.Write(ok ? "开网页：扩展在任务窗口里开了新标签页" : "开网页：扩展没开成");
                 history.Add(step.Say + (ok ? $" (the guide opened {step.Text} in a new tab of the task window; the next look shows it, and you can click, type and scroll there)"
                                            : " (the page did not open; use the page's own links and search instead)"));
                 // 长任务：新开的这一页给个编号（以前开的留着，回得去）
-                if (ok && longTask != null) await LongNote(taskWindow, step.Text, spot: false);
+                if (ok && longTask != null) await LongNote(taskWindow, step.Text, spot: false, ct: ct);
             }
             else if (step.Kind == StepKind.OpenPage)
             {
-                if (longTask != null) await LongNote(taskWindow);
-                bool ok = await OpenOwnWindowAsync(step.Text, taskWindow);
-                ct.ThrowIfCancellationRequested();
-                if (ok && longTask != null) await LongNote(taskWindow, step.Text, spot: false);
+                if (longTask != null) await LongNote(taskWindow, ct: ct);
+                RequireCurrentWork(ct);
+                bool ok = await OpenOwnWindowAsync(step.Text, taskWindow, ct);
+                RequireCurrentWork(ct);
+                if (ok && longTask != null) await LongNote(taskWindow, step.Text, spot: false, ct: ct);
                 Log.Write(ok ? "开网页：在自己的窗口里，你的窗口还在前面" : "开网页：没开成");
                 history.Add(step.Say + (ok ? $" (the guide opened {step.Text} in its own browser window, behind the user's window; the next look shows it)"
                                            : " (the guide could not open the page: no Chrome or Edge window is open; ask the user to open one, or click instead)"));
@@ -3446,8 +3605,9 @@ internal sealed partial class Guide
             else
             {
                 long? pageTab = Web.Trial ? await Web.TabForWindowAsync(taskWindow) : null;
+                RequireCurrentWork(ct);
                 var raw = pageTab is long pt ? await Web.PageTextAsync(pt, 60000) ?? "" : await Uia.PageTextAsync(taskWindow, 60000);
-                ct.ThrowIfCancellationRequested();
+                RequireCurrentWork(ct);
                 // 扩展读到的整页字：重复的字是不同行的数据，不去重（以前去重把名单里同名的人都丢了）
                 var text = Uia.Tidy(raw, 5000, keepRepeats: pageTab != null);
                 Log.Write($"读整页：{text.Length} 个字");
@@ -3459,11 +3619,17 @@ internal sealed partial class Guide
                       (TaskInFront() || pageTab != null ? ")" : "\nThe guide's window is hidden behind the user's, so a list that loads more items only when scrolled may stop at the first batch here. " +
                                              "If more results are needed, open the site's next-page or sorted search URL with open_page and read_page that, instead of scrolling.)"));
             }
+            RequireCurrentWork(ct);
             doneSays.Add(step.Say);
         }
         catch (OperationCanceledException) { return; }
-        catch (Exception e) { Log.Write($"工具出错 {e.GetType().Name}"); history.Add(step.Say + " (it did not work)"); }
-        if (!Active || paused) return;
+        catch (Exception e)
+        {
+            if (!CurrentWork(ct)) return;
+            Log.Write($"工具出错 {e.GetType().Name}");
+            history.Add(step.Say + " (it did not work)");
+        }
+        if (!CurrentWork(ct) || paused) return;
         LookAgain();
     }
 
@@ -3752,9 +3918,19 @@ internal sealed partial class Guide
         TaskHistoryForm.ShowNow();
     }
 
-    /// 照 AI 上一次给的接着做：按那时的控件（种类、名字、位置）对上现在的控件；对不上就作罢，去问 AI
-    private GuideStep? NextQueued(Shot shot, List<Item> items)
+    private void QueueSiblings(GuideStep step, List<Item> items, CancellationToken ct)
     {
+        if (!CurrentWork(ct) || paused || !AutoWanted || step.Done ||
+            step.Kind is not (StepKind.Type or StepKind.Change) || step.Then.Count == 0) return;
+        foreach (var sibling in step.Then) queued.Enqueue(sibling);
+        queuedItems = items;
+        Log.Write($"AI 一次给了 {queued.Count + 1} 步（同一屏的几个框）");
+    }
+
+    /// 照 AI 上一次给的接着做：按那时的控件（种类、名字、位置）对上现在的控件；对不上就作罢，去问 AI
+    private GuideStep? NextQueued(Shot shot, List<Item> items, CancellationToken ct)
+    {
+        if (!CurrentWork(ct) || paused) return null;
         while (queued.Count > 0)
         {
             var j = queued.Dequeue();
@@ -3806,9 +3982,10 @@ internal sealed partial class Guide
             looking = true;
             shot = await Task.Run(() => ScreenShot.Capture(area, scale, only, only == IntPtr.Zero ? taskWindow : IntPtr.Zero), ct);
             var items = await ReadScreen(shot, fg, only, ct);
+            RequireCurrentWork(ct);
             j = await GuideCheckpoint.JudgeAsync(goalNow, historyNow, Describe(fg), shot, items, !front, covered, why, ct);
         }
-        catch (OperationCanceledException) { checkpointing = false; return; }
+        catch (OperationCanceledException) { return; }
         catch (Exception e)
         {
             Log.Write($"交接：AI 没判断成（{(e is GuideException ? e.Message : e.GetType().Name)}）");
@@ -3816,10 +3993,9 @@ internal sealed partial class Guide
         finally
         {
             shot?.Dispose();
-            if (task == null || task.Token == ct) looking = false;
+            if (task?.Token == ct) checkpointing = looking = false;
         }
-        checkpointing = false;
-        if (!Active || ct.IsCancellationRequested) return;
+        if (!CurrentWork(ct)) return;
         if (j != null && j.Percent >= 0) { percent = j.Percent; panel.Percent = percent; }
         CheckpointJudged?.Invoke($"{why} at step {totalSteps}: {j?.Verdict ?? "(failed)"}, {j?.Percent ?? -1}%, {j?.Reason ?? ""}");
         if (j == null)
@@ -3913,7 +4089,7 @@ internal sealed partial class Guide
     /// 「换个办法」：接着做，但不重复刚才没成的那几下
     private void OtherWay()
     {
-        if (!Active) return;
+        if (pauseGate.Held || !Active) return;
         Log.Write("换个办法");
         ContinueTask();
         history.Add("The user asked the guide to try a different way: do not repeat the last actions; if a picker or a click did not work, type the value into the field instead, or use another control.");
@@ -3922,6 +4098,7 @@ internal sealed partial class Guide
     /// 「继续做」：停下的任务从交接说明接着做；向导重开过的，先把目标、做过的都拿回来
     private void ContinueTask()
     {
+        if (pauseGate.Held) return;
         if (!Active) return;
         queued.Clear();
         Log.Write("接着做");
@@ -4136,6 +4313,7 @@ internal sealed partial class Guide
     /// 计划列好了（要问的也问完了）：等你点「开始做」
     private void ConfirmPlan()
     {
+        if (pauseGate.Held) return;
         if (plan is not { } p) { StartPlan(); return; }
         awaitingPlan = false;
         confirmingPlan = true;
@@ -4163,7 +4341,7 @@ internal sealed partial class Guide
     /// 「改一下」：原来那句话放回输入框，改完按回车重新列计划
     private void Revise()
     {
-        if (!Active || !confirmingPlan) return;
+        if (!Active || pauseGate.Held || !confirmingPlan) return;
         confirmingPlan = false;
         plan = null;
         Log.Write("帮我做：改一下要求");
@@ -4173,20 +4351,21 @@ internal sealed partial class Guide
     /// 「这步教我」：换成「指给我看」，下一步圈给你看，你自己点
     private void TeachThisStep()
     {
-        queued.Clear();
+        ClearQueuedSteps();
         if (!Active || goal.Length == 0) return;
         Log.Write("这步教我");
         Mode = GuideMode.Point;
         panel.SetMode(GuideMode.Point);
         SyncModeUi(false);
-        if (paused) Resume();
+        if (paused) Resume(explicitClick: true);  // Explicitly switches to read-only pointing.
         else LookAgain();
     }
 
     /// 「剩下的你帮我做」：换成「帮我做」，不再列计划，从等你的这一步接着在后台做完
     private void HandOver()
     {
-        queued.Clear();
+        if (pauseGate.Held) return;
+        ClearQueuedSteps();
         if (!Active || goal.Length == 0) return;
         Log.Write("剩下的你帮我做");
         Mode = GuideMode.Goal;
@@ -4400,6 +4579,7 @@ internal sealed partial class Guide
 
     private void Failed(Exception e)
     {
+        if (pauseGate.Held) return;
         Log.Write($"出错：{e}");
         if (!Active) return;
         buddy.State = CursorBuddy.Mood.Idle;

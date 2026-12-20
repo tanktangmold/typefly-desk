@@ -23,7 +23,7 @@ internal static class Program
     {
         var cmd = args.Length > 0 ? args[0] : "--ask";
         FixtureMode = cmd is not ("--ask" or "--background" or "--welcome" or "--close" or "--quit");
-        if (cmd == "--task-report-test")
+        if (cmd is "--task-report-test" or "--task-pause-test")
             FixtureDataPath = Path.Combine(Path.GetTempPath(), "typefly-report-fixture-" + Guid.NewGuid().ToString("N"));
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         if (cmd == "--idle" && args.Length > 1)
@@ -56,7 +56,7 @@ internal static class Program
             ApplicationConfiguration.Initialize();
             return TaskHistoryForm.RunTest(args.Length > 1 ? args[1] : null);
         }
-        if (cmd is "--self-test" or "--e2e" or "--find-switch" or "--voice-test" or "--click-block" or "--ext-check" or "--desk-test" or "--long-test" or "--task-report-test")
+        if (cmd is "--self-test" or "--e2e" or "--find-switch" or "--voice-test" or "--click-block" or "--ext-check" or "--desk-test" or "--long-test" or "--task-report-test" or "--task-pause-test")
         {
             ApplicationConfiguration.Initialize();
             Ui = new HostWindow(false);
@@ -72,6 +72,7 @@ internal static class Program
                         "--desk-test" => await SelfTestDesk.RunAloneAsync(args),
                         "--long-test" => await LongTaskTest.RunAsync(args),
                         "--task-report-test" => Guide.TaskReportUiTest(args),
+                        "--task-pause-test" => await Guide.TaskPauseUiTest(args),
                         "--find-switch" => await SelfTest.FindSwitchAsync(args),
                         "--voice-test" => await SelfTest.VoiceTestAsync(args),
                         "--click-block" => await SelfTest.ClickBlockAsync(args),

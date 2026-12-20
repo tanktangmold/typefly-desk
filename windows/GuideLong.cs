@@ -9,6 +9,7 @@ internal sealed partial class Guide
 {
     private LongTaskState? longTask;      // 正在做的长任务（没有就是短任务）
     private bool longEditing;             // 在改清单：输入框里打的是改过的清单
+    private int? preparingLongItem;       // A pause here requires rechecking the target page, not running the previous goal.
     private LongTaskState? longResume;    // 点了「接着做」：这一次 Ask 用存下的清单
 
     // 测试用（--long-test）：假的屏幕（这个窗口里有哪些东西）、不真的点和填、假的浏览器（回来新窗口）、假的窗口句柄、
@@ -37,7 +38,7 @@ internal sealed partial class Guide
     /// 长任务开头：先把原文读完（只读），再问一次 AI 拆成清单，给你看
     private async void StartLong(string why)
     {
-        if (!Active) return;
+        if (!Active || pauseGate.Held) return;
         var ct = Restart();
         current = null;
         ClearPoint();
@@ -89,7 +90,7 @@ internal sealed partial class Guide
         catch (OperationCanceledException) { }
         catch (Exception e)
         {
-            if (!Active || longTask != l) return;
+            if (!CurrentWork(ct) || longTask != l) return;
             looking = false;
             buddy.State = CursorBuddy.Mood.Idle;
             ShowError(e);
@@ -97,7 +98,7 @@ internal sealed partial class Guide
     }
 
     /// 清单：开始 / 改清单 / 看原文。「帮我做」照「不回的时候」：直接做、倒计时
-    private void ShowLongChecklist()
+    private void ShowLongChecklist(bool allowAutomatic = true)
     {
         if (longTask is not { } l) return;
         buddy.State = CursorBuddy.Mood.Idle;
@@ -111,7 +112,7 @@ internal sealed partial class Guide
         });
         if (panel.Collapsed) panel.Expand(false);
         OnLongChecklistForTest?.Invoke();
-        if (Mode == GuideMode.Goal && !l.Started)
+        if (allowAutomatic && Mode == GuideMode.Goal && !l.Started)
         {
             if (Prefs.AutoWait == 2 && AutoAnswers == null) { StartLongItems(); return; }
             if (Prefs.AutoWait == 1) panel.CountDown(L.T("开始"), AutoSeconds);
@@ -147,12 +148,12 @@ internal sealed partial class Guide
         panel.StopCountdown();
         var text = l.Source.Length > 2500 ? l.Source[..2500] + "\n…" : l.Source;
         text += "\n\n" + L.F("（原文一共 {0} 字，出处：{1}）", l.SourceChars, l.Origin.Replace("\n", "、"));
-        panel.ShowCard(text, L.T("任务原文"), new (string, bool, Action)[] { (L.T("回到清单"), true, ShowLongChecklist) });
+        panel.ShowCard(text, L.T("任务原文"), new (string, bool, Action)[] { (L.T("回到清单"), true, () => ShowLongChecklist()) });
     }
 
     private void StartLongItems()
     {
-        if (longTask is not { } l || l.FirstOpen < 0) return;
+        if (pauseGate.Held || longTask is not { } l || l.FirstOpen < 0) return;
         panel.StopCountdown();
         l.Started = true;
         l.Save();
@@ -162,7 +163,8 @@ internal sealed partial class Guide
     /// 做一条：要上传的还没文件先等你放；回到这条说的页面（找到它，滚回看到的地方）；带着这条的原文、清单、记下的值，走原来那条路
     private async void RunLongItem(int k)
     {
-        if (!Active || longTask is not { } l || k < 0 || k >= l.Items.Count) return;
+        if (!Active || pauseGate.Held || longTask is not { } l || k < 0 || k >= l.Items.Count) return;
+        preparingLongItem = k;
         l.Current = k;
         l.Started = true;
         l.Items[k].Stuck = false;
@@ -195,7 +197,8 @@ internal sealed partial class Guide
             var note = await LongGoTo(it.Page, ct);
             ct.ThrowIfCancellationRequested();
             if (!Active || longTask != l || l.Current != k) return;
-            if (it.Page.Length > 0 && note == null) { ShowLongTargetMissing(k); return; }
+            if (it.Page.Length > 0 && note == null) { preparingLongItem = null; ShowLongTargetMissing(k); return; }
+            preparingLongItem = null;
             var block = files.Count == 0 && folders.Count == 0 ? "" : Attachments.ForAi(files, folders);
             goal = LongTask.ItemGoal(l, k, block, it.Upload.Length > 0 ? files.Select(f => f.Path).ToList() : null);
             history.Clear();
@@ -221,7 +224,8 @@ internal sealed partial class Guide
         catch (OperationCanceledException) { }
         catch (Exception e)
         {
-            if (!Active || longTask != l) return;
+            if (!CurrentWork(ct) || longTask != l) return;
+            preparingLongItem = null;
             ShowError(e);
         }
     }
@@ -290,14 +294,16 @@ internal sealed partial class Guide
 
     private async Task AfterLongItem(LongTaskState l, int k)
     {
+        if (pauseGate.Held) return;
+        var ct = Restart();
         try
         {
-            var lbl = await LongNote(taskWindow);
-            if (!Active || longTask != l || l.Current != k) return;
+            var lbl = await LongNote(taskWindow, ct: ct);
+            if (!CurrentWork(ct) || longTask != l || l.Current != k) return;
             if (lbl != null && l.Items[k].Page.Length == 0) { l.Items[k].Page = lbl.Tag; l.Save(); }
         }
         catch (Exception e) { Log.Write($"长任务：记页面出错 {e.GetType().Name}"); }
-        if (!Active || longTask != l || l.Current != k) return;
+        if (!CurrentWork(ct) || longTask != l || l.Current != k) return;
         int next = l.FirstOpen;
         if (next >= 0)
         {
@@ -454,6 +460,7 @@ internal sealed partial class Guide
     /// 开一个网页（回到关掉了的页面）：有扩展就在任务窗口里开标签页，没有就在向导自己的浏览器窗口里开（都不抢前台）
     private async Task<bool> LongOpenPage(string url, CancellationToken ct)
     {
+        RequireCurrentWork(ct);
         if (OpenPageForTest is { } fake)
         {
             var w = fake(url);
@@ -487,6 +494,7 @@ internal sealed partial class Guide
         catch (Exception e) { Log.Write($"长任务：找页面出错 {e.GetType().Name}"); return null; }
         if (!Valid()) return null;
         OnLongMoveForTest?.Invoke(mv, lbl.Tag);
+        if (!Valid()) return null;
         string how;
         IntPtr hint;
         bool search = false;
@@ -527,6 +535,7 @@ internal sealed partial class Guide
         var spot = "";
         try
         {
+            if (!Valid()) return null;
             if (lbl.Anchor.Length > 0 && await env.Reveal(w, lbl.Anchor)) spot = $"scrolled back to \"{LongJson.Cut(lbl.Anchor, 60)}\"";
             else if (lbl.Fraction >= 0 && await OnTarget() && await env.ScrollTo(w, lbl.Fraction)) spot = "scrolled back to where it was";
         }
