@@ -425,6 +425,7 @@ internal sealed partial class Guide
     /// 一按下就在后台开麦克风（不丢开头的字）、载入语音模型：按住了就接着用；短按打开提问框以后它一打开就在听，也接着用
     public void HotkeyPressed(int key = 'G')
     {
+        LocalReportSpeech.Cancel();
         holdKey = key;
         if (voice.Listening && !holding) { StopListeningAndAsk(); return; }   // 点了麦克风在听：按一下就是说完了
         hotkeyAt = Environment.TickCount64;
@@ -479,6 +480,7 @@ internal sealed partial class Guide
         // 还没打开、或者正在帮你做事：先回到提问的样子（要帮的是你现在看着的这个窗口）
         // 向导在等你回答问题：就是回答它，不重新开始
         if (startingVoice || voiceStarting) return;
+        LocalReportSpeech.Cancel();
         startingVoice = true;
         try
         {
@@ -537,7 +539,11 @@ internal sealed partial class Guide
         finally { spokenAsk = false; }
     }
 
-    private bool spokenAsk;          // 这一句是说的（不是打的）：先回一句「好的」（按设置里选的语气）
+    private bool spokenAsk;          // 这一次输入来自本机语音识别。
+    private TaskEndReport? taskReport;
+    private string reportDetails = "", reportAudit = "";
+    private Action<string>? reportSpeechFixture; // explicit test sink; never invokes Windows audio
+    private Action<TaskEndReport>? reportReviewFixture;
     private bool fromHistoryName;    // 正在照「做过的事」里那条再做一遍（别又认成名字）
 
     /// 在听：读音量，画出来；3 秒一点声音都没有就告诉你是哪个麦克风
@@ -898,6 +904,8 @@ internal sealed partial class Guide
             FinishRecipeRun(false, -1, notStarted ? L.T("这次跳过") : L.T("你点了结束，没做完"), userStopped: true);
             if (notStarted) { Close(); return; }
         }
+        var summary = EndSummary();
+        var initiatingReport = taskReport;
         if (pausedTask != null || resumeFromFile) { PausedTask.Clear(); pausedTask = null; resumeFromFile = false; Log.Write("停下的任务：不做了"); }
         // 长任务：你点了「结束」就是不做了：清单、原文、页面编号和看到哪都删掉（只有关掉、停下的才留着接着做）
         if (longTask != null)
@@ -907,9 +915,8 @@ internal sealed partial class Guide
             longEditing = false;
             Log.Write("长任务：你点了结束，清单和页面编号都删掉了");
         }
-        var summary = EndSummary();
         if (summary == null) { Close(); return; }
-        Log.Write($"结束：停在这里（改过的不撤销），做了 {doneSays.Distinct().Count()} 步");
+        Log.Write($"结束：停在这里（已发生的改动不撤销），记录了 {doneSays.Distinct().Count()} 个操作（不代表已成功）");
         var endRec = record;
         bool tookOver = pausedByInput;
         var endHistory = history.ToList();
@@ -925,33 +932,41 @@ internal sealed partial class Guide
         StopWork();
         // 键盘钩子留着：小结开着时按 Esc 就关掉（Close 里再拿掉）
         Active = false;
+        var ended = initiatingReport ?? new TaskEndReport(false);
+        ended.Resolve(ReportOutcome.Stopped);
+        string spoken = ReportSummary(ReportOutcome.Stopped);
+        summary = spoken + "\n\n" + summary;
         if (endRec is { Pending: true })
         {
             askingWhy = endRec;
             whyHistory = endHistory;
-            panel.ShowEnded(summary + "\n\n" + L.T("（开发模式）为什么停？点一个，帮向导改进："), ReviewCards.WhyOptions.Select(L.T).ToList());
+            panel.ShowEnded(summary + "\n\n" + L.T("（开发模式）为什么停？点一个，帮向导改进："), ReviewCards.WhyOptions.Select(L.T).ToList(), taskReport: true);
+            OfferSpeech(ended, spoken);
             Log.Write("改进建议：问你为什么停");
             Ended?.Invoke();
             return;
         }
-        panel.ShowEnded(summary);
+        panel.ShowEnded(summary, taskReport: true);
+        OfferSpeech(ended, spoken);
         Ended?.Invoke();
     }
 
     /// 结束时给你看的小结；没在做任务就是 null
     private string? EndSummary()
     {
-        if (!Active || goal.Length == 0 || finished || fixing != null) return null;
-        if (!(panel.Busy || paused || doneSays.Count > 0 || asking != null || current != null)) return null;
-        var sb = new System.Text.StringBuilder(L.T("已结束：停在这里了。改过的地方都留着，没有撤销。"));
-        var did = doneSays.Distinct().ToList();
-        sb.Append("\n\n").Append(L.T("做了这些："));
-        if (did.Count == 0) sb.Append(L.T("还没动任何东西。"));
+        bool checking = taskReport?.Outcome == ReportOutcome.Checking && finished;
+        if (!Active || (goal.Length == 0 && pausedTask == null && longTask == null) || (finished && !checking) || fixing != null) return null;
+        if (!(panel.Busy || paused || doneSays.Count > 0 || asking != null || current != null ||
+            awaitingPlan || confirmingPlan || pausedTask != null || longTask != null || checking)) return null;
+        var sb = new System.Text.StringBuilder();
+        var did = (doneSays.Count == 0 ? pausedTask?.DoneSays ?? doneSays : doneSays).Distinct().ToList();
+        if (did.Count > 0) sb.Append(L.T("操作记录（不等于已核实的改动）："));
         for (int i = 0; i < did.Count; i++) sb.Append($"\n{i + 1}. {did[i]}");
         if (ChangesText() is { } changed) sb.Append("\n\n").Append(changed);
-        var want = goalShown.Length > 40 ? goalShown[..40] + "…" : goalShown;
-        sb.Append("\n\n").Append(L.T("还没做：")).Append(L.F("「{0}」还没做完。剩下的可以你自己做，也可以再问一次。", want));
-        return sb.ToString();
+        var target = goalShown.Length > 0 ? goalShown : pausedTask?.GoalShown ?? longTask?.Goal ?? "";
+        var want = target.Length > 40 ? target[..40] + "…" : target;
+        if (want.Length > 0) sb.Append("\n\n").Append(L.T("还没做：")).Append(L.F("「{0}」还没做完。剩下的可以你自己做，也可以再问一次。", want));
+        return sb.ToString().Trim();
     }
 
     /// 关掉向导：提问框、小条都收走
@@ -971,7 +986,7 @@ internal sealed partial class Guide
             why.Pending = false;
             why.Save(why.End.Length > 0 ? why.End : "user-ended");
         }
-        SaveRecord(finished ? "done" : "closed");
+        SaveRecord(finished && taskReport?.Outcome is (ReportOutcome.Complete or ReportOutcome.Answer) ? "done" : "closed");
         StopWork();
         peekTimer.Stop();
         panel.ShowPeek(null, "");
@@ -989,6 +1004,10 @@ internal sealed partial class Guide
     /// 手上的事全停下（在看的、在等的、计时器、语音、圈），任务的状态清掉；提问框留着
     private void StopWork()
     {
+        LocalReportSpeech.Cancel();
+        taskReport = null;
+        reportDetails = reportAudit = "";
+        scoring?.Cancel();
         task?.Cancel();
         task = null;
         wheelTimer.Stop();
@@ -1331,6 +1350,9 @@ internal sealed partial class Guide
         sameSteps = 0;
         Log.Write($"提问：{q.Length} 个字（{Mode}）");
         SaveRecord("replaced");   // 上一个任务还没存（又问了新的）
+        LocalReportSpeech.Cancel();
+        taskReport = new TaskEndReport(spokenAsk);
+        reportDetails = reportAudit = "";
         record = new TaskRecord { Mode = Mode.ToString(), Goal = TaskRecord.Mask("", q) };
         panel.InTask = true;
         StopUserRec();
@@ -1353,13 +1375,14 @@ internal sealed partial class Guide
         doneSays.Clear();
         stepCount = scrollCount = stuckScrolls = goneRetries = 0;
         totalSteps = noChangeRun = runSteps = 0; lastOpenBox = Rectangle.Empty; lastOpenSay = "";
+        explorerSelectionAttempts = new();
         queued.Clear();
         percent = panel.Percent = -1;
         if (pausedTask != null || resumeFromFile) { PausedTask.Clear(); pausedTask = null; resumeFromFile = false; }   // 问了新的：上次停下的那个不要了
         lastScrollDir = "";
         buddy.State = CursorBuddy.Mood.Thinking;
         var busyText = Mode == GuideMode.Goal ? L.T("正在看屏幕，想想怎么做…") : L.T("正在看屏幕…");
-        panel.ShowBusy(spokenAsk ? ReplyTone.YesNow() + (UserLanguage.Current.StartsWith("zh") || UserLanguage.Current.StartsWith("ja") ? "" : " ") + busyText : busyText);
+        panel.ShowBusy(busyText);
         GiveBackFocus();
         // 等原来的程序回到前台、窗口重画好再截图
         Action route = recipeRun != null ? RecipePlan : Mode == GuideMode.Goal ? MakePlan : LookAgain;
@@ -1969,6 +1992,7 @@ internal sealed partial class Guide
         try
         {
             looking = true;
+            if (await TryLocalExplorerSelection(ct)) return;
             shot = await Task.Run(() => ScreenShot.Capture(area, scale, only, only == IntPtr.Zero ? taskWindow : IntPtr.Zero), ct);
             var items = await ReadScreen(shot, fg, only, ct);
             lastItems = items;
@@ -2232,20 +2256,7 @@ internal sealed partial class Guide
                 Later(1.5, () => RunSetup(false));
                 return;
             }
-            // 长任务：这一条做好了，接着做下一条
-            if (LongItemDone(step.Say)) return;
-            if (Mode == GuideMode.Goal) { Result(step.Say); return; }
-            panel.ShowMessage(step.Say, GuidePanel.Kind.Done);
-            // 指给我看、一起做：你跟着做了好几步，可以存成做法，下次向导照着做
-            if (record is { } doneRec && doneRec.Steps.Count + (userRec?.Actions.Count ?? 0) >= 2 && goal.Length > 0)
-            {
-                finished = true;
-                if (history.Count > historyAtStep) doneRec.Observe(history[^1]);
-                recipeSource = doneRec;
-                ShowResultExtras();
-                SaveRecord("done");
-            }
-            Waiting?.Invoke(panel.CurrentMessage);
+            Finish(step.Say, allowReview: Mode == GuideMode.Goal);
             return;
         }
         // 自动：能直接打开那一页设置就直接打开，比一步步点快
@@ -2380,6 +2391,21 @@ internal sealed partial class Guide
                                  step.ToText is { Length: > 0 } to ? L.F("「{0}」", to.Length > 30 ? to[..30] + "…" : to) : L.T("箭头指的地方")),
             _ => null,
         };
+        if (step.Done && !AutoWanted && fixing == null && step.SafeKind != StepKind.Sensitive && !finished && goal.Length > 0)
+        {
+            var details = Join(Join(step.Say, note), Join(AwayNote(), WebNote()));
+            finished = true;
+            panel.Quiet = false;
+            panel.SetRun(false, 0, 0);
+            var report = taskReport ??= new TaskEndReport(false);
+            report.Resolve(ReportOutcome.Answer);
+            string summary = ReportSummary(report.Outcome);
+            panel.ShowTaskReport(summary + "\n\n" + details, L.T("找到了 ✓"), finalized: true, open: step.OpenUrl);
+            panel.InTask = false;
+            OfferSpeech(report, summary);
+            Waiting?.Invoke(panel.CurrentMessage);
+            return;
+        }
         panel.ShowStep(number, step.Say, step.Done, step.OpenUrl, step.Target != null, Join(Join(note, AwayNote()), WebNote()), AutoWanted);
         Waiting?.Invoke(panel.CurrentMessage);
     }
@@ -2513,6 +2539,7 @@ internal sealed partial class Guide
         LookAgain();
     }
 
+    private SelectionPrecision.Attempts explorerSelectionAttempts = new();
     private Rectangle lastOpenBox;
     private string lastOpenSay = "";
 
@@ -2727,7 +2754,8 @@ internal sealed partial class Guide
         ClearPoint();
         if (!yes)
         {
-            Finish(L.T("好，没改。"));
+            if (longTask is { Started: true }) LongStuck(L.T("好，没改。"));
+            else Finish(L.T("好，没改。"), outcome: ReportOutcome.Stopped);
             return;
         }
         var ct = Restart();
@@ -3061,8 +3089,9 @@ internal sealed partial class Guide
         catch (Exception e) { Log.Write($"复制失败：{e.Message}"); }
     }
 
-    private void Finish(string? text = null, double seconds = 1.8)
+    private void Finish(string? text = null, double seconds = 1.8, ReportOutcome outcome = ReportOutcome.Checking, bool allowReview = true)
     {
+        if (!Active || finished || paused) return;
         current = null;
         ClearPoint();
         buddy.State = CursorBuddy.Mood.Idle;
@@ -3072,23 +3101,10 @@ internal sealed partial class Guide
             Later(1.5, () => RunSetup(false));
             return;
         }
-        // 长任务：这一条做好了，接着做下一条（最后一条做完 FinishLong 自己给结果）
-        if (LongItemDone(text ?? L.T("好了 ✓"))) return;
-        if (Mode == GuideMode.Goal) { Result(text); return; }
-        finished = true;
-        panel.SetRun(false, 0, 0);
-        // 一起做了好几步：留着结果，可以「存成做法」、看成果；只做了一步的照旧一会儿就关
-        if (AutoWanted && goal.Length > 0 && record is { Steps.Count: >= 2 })
-        {
-            panel.ShowResult((text ?? L.T("好了 ✓")) + DidText());
-            _ = ScoreAndRecord(null);
-            Waiting?.Invoke(panel.CurrentMessage);
-            return;
-        }
-        if (AutoWanted && goal.Length > 0 && doneSays.Count > 0) _ = ScoreAndRecord(null);
-        panel.ShowMessage(text ?? L.T("好了 ✓"), GuidePanel.Kind.Done);
-        Waiting?.Invoke(panel.CurrentMessage);
-        Later(seconds, End);
+        if (goal.Length == 0) return;
+        // A resumable checkpoint or a single checklist item is not a task result.
+        if (outcome == ReportOutcome.Checking && LongItemDone(text ?? L.T("好了 ✓"))) return;
+        Result(text, outcome, allowReview);
     }
 
     /// 换了做法：正在等你的这一步按新的做法再来一次
@@ -3609,10 +3625,10 @@ internal sealed partial class Guide
         return m;
     }
 
-    private void StopUserRec()
+    private void StopUserRec(bool keep = false)
     {
         if (userRec is { Running: true } r) _ = r.StopAsync();
-        if (recipeSource == null) userRec = null;
+        if (!keep && recipeSource == null) userRec = null;
     }
 
     // MARK: 看我做
@@ -3967,26 +3983,32 @@ internal sealed partial class Guide
         rec.Save(end);
     }
 
-    /// 做完了：再看一眼屏幕，问 AI「真的做完了吗」。resultText 不是 null（帮我做）：分数接在结果后面给你看
-    private async Task ScoreAndRecord(string? resultText)
+    /// Separate an observed postcondition check from planner output and late card redraws.
+    private async Task ScoreAndRecord(TaskEndReport endingReport)
     {
         var rec = record;
+        var resultText = reportDetails;
+        var taskGoal = goal;
         await CollectOutputsAsync();
-        var outText = OutputsText();
-        if (outText != null && resultText != null) resultText += "\n\n" + outText;
-        if (outText != null && resultText != null && Active && record == rec && finished && (rec == null || rec.Saved)) panel.ShowResult(resultText);
-        if (rec == null || rec.Saved) { if (resultText != null) Waiting?.Invoke(panel.CurrentMessage); return; }
+        if (!Active || taskReport != endingReport || record != rec) return;
+        if (rec == null || rec.Saved)
+        {
+            endingReport.Resolve(ReportOutcome.Partial);
+            DrawTaskReport(endingReport);
+            return;
+        }
         if (history.Count > historyAtStep) rec.Observe(history[^1]);
         historyAtStep = history.Count;
         rec.Changes = (ChangesText() ?? "").Split('\n').Skip(1).Select(l => l.TrimStart('•', ' ')).Where(l => l.Length > 0).ToList();
         rec.Pending = true;
         scoring?.Cancel();
         var cts = scoring = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        var goalNow = goal;
+        var goalNow = taskGoal;
         var historyNow = history.ToList();
         // 答案就是成果（「直接告诉我」、查价格）：把向导最后告诉你的话也给检查的 AI 看
         if (resultText is { Length: > 0 }) historyNow.Add("The guide's final answer to the user (what the user sees in the panel):\n<answer>\n" + (resultText.Length > 3000 ? resultText[..3000] + "…" : resultText) + "\n</answer>");
         Shot? shot = null;
+        TaskScore? audit = null;
         try
         {
             EnsureTaskWindow();
@@ -4000,44 +4022,50 @@ internal sealed partial class Guide
             shot = await Task.Run(() => ScreenShot.Capture(area, scale, only, only == IntPtr.Zero ? taskWindow : IntPtr.Zero), cts.Token);
             var items = await ReadScreen(shot, fg, only, cts.Token);
             var score = await GuideScorer.ScoreAsync(goalNow, historyNow, Describe(fg), shot, items, !front, covered, cts.Token);
+            audit = score;
             rec.Score = score.Score;
             rec.Reason = score.Reason;
             rec.Missing = score.Missing;
             Log.Write($"自己检查：{score.Score} 分");
             Scored?.Invoke(score);
-            if (resultText != null && Active && record == rec && finished)
+            if (Active && taskReport == endingReport && record == rec && finished)
             {
-                var line = score.Score >= 70 || score.Missing.Length == 0
+                reportAudit = score.Score >= 90 && string.IsNullOrWhiteSpace(score.Missing)
                     ? L.F("自己检查：{0} 分。{1}", score.Score, score.Reason)
-                    : L.F("自己检查：{0} 分，可能没做完：{1}。看一眼，再决定要不要再试一次。", score.Score, score.Missing.TrimEnd('。'));
-                panel.ShowResult(resultText + "\n\n" + line);
+                    : L.F("自己检查：{0} 分，可能没做完：{1}。看一眼，再决定要不要再试一次。", score.Missing.Length == 0 ? score.Reason.TrimEnd('。') : score.Missing.TrimEnd('。'));
             }
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             Log.Write($"自己检查：没做成（{(e is OperationCanceledException ? "取消了" : e is GuideException ? e.Message : e.GetType().Name)}）");
-            if (resultText != null && Active && record == rec && finished) panel.ShowResult(resultText);
         }
         finally
         {
             shot?.Dispose();
+            if (ReferenceEquals(scoring, cts)) scoring = null;
+            cts.Dispose();
+            var outcome = TaskEndReport.Checked(audit?.Score, audit?.Missing);
             rec.Pending = false;
-            rec.Save("done");
-            if (ReviewCards.DevMode && rec.Score is >= 0 and < 70)
+            rec.Save(outcome == ReportOutcome.Complete ? "done" : "partial");
+            if (Active && taskReport == endingReport && record == rec && finished)
+            {
+                endingReport.Resolve(outcome);
+                if (recipeRun != null)
+                    FinishRecipeRun(outcome == ReportOutcome.Complete, rec.Score,
+                        L.T(outcome == ReportOutcome.Complete ? "做完了" : "还没做完"));
+                else if (outcome == ReportOutcome.Complete && rec.Steps.Count >= 2) recipeSource = rec;
+                DrawTaskReport(endingReport);
+            }
+            if (ReviewCards.DevMode && rec.Score is >= 0 and < 70 && Active && taskReport == endingReport)
             {
                 var name = await WriteCard(rec, historyNow);
-                if (resultText != null && Active && record == rec && name != null)
-                    panel.ShowResult(panel.CurrentMessage + "\n\n" + L.F("（开发模式）分数低，改进建议已记下，等你审核（{0}）。", name));
+                if (Active && taskReport == endingReport && record == rec && name != null)
+                {
+                    reportAudit += "\n\n" + L.F("（开发模式）分数低，改进建议已记下，等你审核（{0}）。", name);
+                    DrawTaskReport(endingReport);
+                }
                 CardWritten?.Invoke(name);
             }
-            if (record == rec)
-            {
-                if (recipeRun != null) FinishRecipeRun(rec.Score < 0 || rec.Score >= 70, rec.Score, L.T("做完了"));
-                else if ((rec.Score < 0 || rec.Score >= 70) && rec.Steps.Count >= 2 && Active) recipeSource = rec;
-                if (resultText == null && outText != null && Active) panel.ShowResult(panel.CurrentMessage + "\n\n" + outText);
-                ShowResultExtras();
-            }
-            if (resultText != null) Waiting?.Invoke(panel.CurrentMessage);
         }
     }
 
@@ -4270,40 +4298,104 @@ internal sealed partial class Guide
     /// 测试用：现在的改动清单
     public string ChangesForTest => ChangesText() ?? "";
 
-    /// 「帮我做」做完了：告诉你结果和做了哪些事（不自己关，你看完按 Esc 或「结束」）
-    private void Result(string? text)
+    // The status sentence is locally generated and identical on screen and aloud.
+    // Raw model text, app/goal labels, clipboard, fields, paths and file contents
+    // are never passed to speech, even if the provider puts them in its answer.
+    private static string ReportSummary(ReportOutcome outcome) => outcome switch
     {
+        ReportOutcome.Complete => L.T("完成状态已核实。详情在下方。"),
+        ReportOutcome.Partial => L.T("未确认全部完成。"),
+        ReportOutcome.Stopped => L.T("已停止。已发生的改动不会撤销。"),
+        ReportOutcome.Checking => L.T("自己检查中…"),
+        _ => L.T("回答已准备好。详情在下方。"),
+    };
+
+    private void OfferSpeech(TaskEndReport report, string summary)
+    {
+        var sink = reportSpeechFixture;
+        if (!report.OfferSpeech(sink != null || LocalReportSpeech.Enabled)) return;
+        if (sink != null) { sink(summary); return; }
+        LocalReportSpeech.Read(summary, L.Language, () => panel.TaskReportMaySpeak && !voice.Listening);
+    }
+
+    private void DrawTaskReport(TaskEndReport report)
+    {
+        if (!Active || taskReport != report || !finished) return;
+        var status = ReportSummary(report.Outcome);
+        var sections = new[] { status, reportDetails, OutputsText(), reportAudit };
+        string text = string.Join("\n\n", sections.Where(x => !string.IsNullOrWhiteSpace(x)));
+        string badge = report.Outcome switch
+        {
+            ReportOutcome.Complete => Mode == GuideMode.Goal ? L.T("做完了 ✓") : L.T("好了 ✓"),
+            ReportOutcome.Partial => L.T("还没做完"),
+            ReportOutcome.Stopped => L.T("已结束"),
+            ReportOutcome.Checking => L.T("自己检查中…"),
+            _ => L.T("任务结果"),
+        };
+        panel.ShowTaskReport(text, badge, report.Terminal);
+        if (report.Terminal)
+        {
+            panel.InTask = false;
+            ShowResultExtras();
+            OfferSpeech(report, status);
+            Waiting?.Invoke(panel.CurrentMessage);
+        }
+    }
+
+    private async Task BoundReportWait(TaskEndReport report)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(15));
+        if (!Active || taskReport != report || !finished || report.Terminal) return;
+        report.Resolve(ReportOutcome.Partial);
+        DrawTaskReport(report);
+    }
+
+    private void Result(string? text, ReportOutcome outcome, bool allowReview)
+    {
+        if (!Active || finished || paused || goal.Length == 0) return;
         finished = true;
         panel.SetRun(false, 0, 0);
         current = null;
         ClearPoint();
         buddy.State = CursorBuddy.Mood.Idle;
-        var sb = new System.Text.StringBuilder(L.T("做完了 ✓"));
-        // 「好了 ✓ 已改成…」「填好了 ✓ 看一眼…」：只留 ✓ 后面的话
-        var said = text ?? "";
+        if (Mode != GuideMode.Goal) StopUserRec(keep: true);
+        var report = taskReport ??= new TaskEndReport(false);
+        var said = (text ?? "").Trim();
         int tick = said.IndexOf('✓');
         if (tick >= 0 && tick < 8) said = said[(tick + 1)..].Trim();
-        if (said.Length > 0) sb.Append(' ').Append(said);
         var did = doneSays.Distinct().ToList();
+        var details = new List<string>();
+        if (said.Length > 0) details.Add(said);
         if (ChangesText() is { } changed)
-            sb.Append("\n\n").Append(changed).Append("\n\n").Append(L.T("改过的都留着；要改回去，照着「改前」改。"));
+            details.Add(changed + "\n\n" + L.T("改过的都留着；要改回去，照着「改前」改。"));
         else if (did.Count > 0)
-        {
-            sb.Append("\n\n").Append(L.T("做了这些："));
-            for (int i = 0; i < did.Count; i++) sb.Append('\n').Append(i + 1).Append(". ").Append(did[i]);
-        }
+            details.Add(L.T("操作记录（不等于已核实的改动）：") + string.Concat(did.Select((d, i) => $"\n{i + 1}. {d}")));
+        reportDetails = string.Join("\n\n", details);
+        reportAudit = "";
         panel.Quiet = false;
-        Log.Write($"帮我做：做完了，{did.Count} 步");
-        ShowOutput();
-        if (goal.Length > 0 && doneSays.Count > 0)
+        if (Mode == GuideMode.Goal) ShowOutput();
+        bool check = allowReview && outcome == ReportOutcome.Checking && AutoWanted && did.Count > 0;
+        if (!check)
         {
-            panel.ShowResult(sb + "\n\n" + L.T("自己检查中…"));
-            _ = ScoreAndRecord(sb.ToString());
-            return;
+            report.Resolve(outcome == ReportOutcome.Checking
+                ? (!allowReview && AutoWanted && did.Count > 0 ? ReportOutcome.Partial : ReportOutcome.Answer)
+                : outcome);
+            if (Mode == GuideMode.Point && report.Outcome == ReportOutcome.Answer && record is { } rec
+                && rec.Steps.Count + (userRec?.Actions.Count ?? 0) >= 2)
+            {
+                recipeSource = rec;
+                SaveRecord("done");
+            }
+            if (recipeRun != null)
+                FinishRecipeRun(report.Outcome == ReportOutcome.Answer || report.Outcome == ReportOutcome.Complete, -1, ReportSummary(report.Outcome));
         }
-        if (recipeRun != null) FinishRecipeRun(true, -1, L.T("做完了（本来就是要的样子）"));
-        panel.ShowResult(sb.ToString());
-        Waiting?.Invoke(panel.CurrentMessage);
+        DrawTaskReport(report);
+        if (check)
+        {
+            if (reportReviewFixture is { } fixture) { fixture(report); return; }
+            _ = BoundReportWait(report);
+            _ = ScoreAndRecord(report);
+        }
     }
 
     private void Failed(Exception e)

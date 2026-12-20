@@ -293,5 +293,9 @@
  "：": ": ",
  "；": "; ",
  "；成果 {0} 个：{1}": "; {0} resultados: {1}",
- "（要加一行：按 Shift+回车换行）": "(Para adicionar uma linha: Shift+Enter)"
+ "（要加一行：按 Shift+回车换行）": "(Para adicionar uma linha: Shift+Enter)",
+  "朗读语音任务的结果": "Ler o resultado de tarefas por voz",
+  "只在任务结束后朗读一次结果状态。使用已安装的 Windows 声音，不朗读任务详情。": "Lê o status final uma vez com uma voz instalada do Windows. Não lê os detalhes da tarefa.",
+  "完成状态已核实。详情在下方。": "Conclusão verificada. Os detalhes estão abaixo.",
+  "回答已准备好。详情在下方。": "A resposta está pronta. Os detalhes estão abaixo."
 }

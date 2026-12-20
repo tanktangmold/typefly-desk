@@ -529,7 +529,8 @@ internal static class LongTaskTest
             panel.ClickButtonForTest("跳过这条");
             Check("你用中文问（页面是日文的）：每一次问 AI（拆清单、每一步、交接）都带着「回答用简体中文」，只带一次", messages.Count >= 3
                   && messages.All(m => m.System.Split("Language: the user speaks Simplified Chinese").Length == 2), $"{messages.Count}");
-            Check("跳过这条：接着做下一条，做完", await Until(12, () => panel.CurrentMessage.Contains("长任务做完了")) && panel.CurrentMessage.Contains("跳过 1 条"), panel.CurrentMessage);
+            Check("跳过这条：接着做下一条，最后如实显示有未完成的项",
+                await Until(12, () => panel.CurrentMessage.Contains("未确认全部完成。")) && panel.CurrentMessage.Contains("跳过 1 条"), panel.CurrentMessage);
 
             // ---------- 6. 关了再开：从第一条没打勾的接着做；点「结束」就删掉 ----------
             LongTaskState Saved()

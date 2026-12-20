@@ -312,7 +312,9 @@ internal sealed partial class Guide
     {
         if (longTask is not { } l) return;
         int skipped = l.Items.Count(i => i.Skipped);
-        var text = new StringBuilder(L.F("长任务做完了：{0} 条做好", l.DoneCount) + (skipped > 0 ? L.F("，跳过 {0} 条", skipped) : ""));
+        var text = new StringBuilder(skipped > 0
+            ? L.F("清单：记录完成 {0} 条，跳过 {1} 条。", l.DoneCount, skipped)
+            : L.F("长任务做完了：{0} 条做好", l.DoneCount));
         for (int i = 0; i < l.Items.Count; i++)
         {
             var it = l.Items[i];
@@ -324,8 +326,8 @@ internal sealed partial class Guide
         LongTaskState.Clear();
         longTask = null;
         panel.RunTitle = "";
-        Log.Write("长任务：都做完了，清单和页面编号都删掉了");
-        Finish(text.ToString(), 6);
+        Log.Write($"长任务：清单已结束（跳过 {skipped} 条），清单和页面编号都删掉了");
+        Finish(text.ToString(), outcome: skipped > 0 ? ReportOutcome.Partial : ReportOutcome.Checking);
     }
 
     /// 这一条卡住了：只停这一条。换个办法 / 再试一次 / 跳过这条

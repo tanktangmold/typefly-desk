@@ -63,11 +63,17 @@ internal static class Native
         return d != IntPtr.Zero && GetUserObjectInformationW(d, 2 /* UOI_NAME */, sb, sb.Capacity * 2, out _) ? sb.ToString() : "";
     }
     /// 这个程序是不是开在你正在看的那个桌面上（测试开在隐藏桌面上时是 false）
-    public static bool OnInputDesktop()
+    public static bool OnInputDesktop(bool requireDefault = false)
     {
         var input = OpenInputDesktop(0, false, 0x0001 /* DESKTOP_READOBJECTS */);
         if (input == IntPtr.Zero) return false;
-        try { return DesktopName(input) == DesktopName(GetThreadDesktop(GetCurrentThreadId())); }
+        try
+        {
+            string active = DesktopName(input), caller = DesktopName(GetThreadDesktop(GetCurrentThreadId()));
+            return requireDefault
+                ? active.Equals("Default", StringComparison.OrdinalIgnoreCase) && active.Equals(caller, StringComparison.OrdinalIgnoreCase)
+                : active == caller;
+        }
         finally { CloseDesktop(input); }
     }
 

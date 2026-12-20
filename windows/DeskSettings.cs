@@ -397,6 +397,12 @@ internal sealed class DeskSettings : Form
             RefreshPage();
         }));
         pick.Detail = "「" + ReplyStyles.Example(id) + "」";
+        var report = new DeskToggle(LocalReportSpeech.Enabled);
+        report.Changed += value => LocalReportSpeech.Enabled = value;
+        c.Add(new DeskRow(L.T("朗读语音任务的结果"))
+        {
+            Detail = L.T("只在任务结束后朗读一次结果状态。使用已安装的 Windows 声音，不朗读任务详情。"),
+        }.With(report));
         Footer(L.T("只改小飞说话的口气，不改内容：做了什么、改成多少，照实说。"));
         stack.Add(new Panel { Height = this.Px(14), BackColor = DeskUi.Page });
         // 说话提问（语音模型）：DeskVoice 自己排里面的状态、按钮、说明，这里给它一块白底

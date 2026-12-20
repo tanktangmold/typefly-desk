@@ -99,7 +99,7 @@ internal sealed partial class GuidePanel : Form
     public event Action<int>? FileRemoved;
     private readonly ToolTip tips = new();
     private Font? textDraftFont, codeFont;
-    private bool draftIsCode, listening, transcribing;
+    private bool draftIsCode, listening, transcribing, terminalReport;
     private readonly HashSet<Button> shownButtons = new();
     private string? openUrl;
     private bool openFollows, atBottom, busy, messageShown, buttonsShown, draftShown;
@@ -558,6 +558,7 @@ internal sealed partial class GuidePanel : Form
 
     public void ShowAsking(Screen screen, GuideMode m)
     {
+        TaskReportStyle(false);
         screenRef = screen;
         atBottom = false;
         InTask = false;
@@ -733,12 +734,12 @@ internal sealed partial class GuidePanel : Form
     public bool Paused => paused;
 
     /// 结束了：一张小结（做了什么、还没做什么），留着等你看完点「关闭」
-    public void ShowEnded(string text, IReadOnlyList<string>? why = null)
+    public void ShowEnded(string text, IReadOnlyList<string>? why = null, bool taskReport = false)
     {
         paused = false;
         canPause = false;
         StylePause();
-        SetMessage(text, Kind.Info, false, L.T("已结束"));
+        SetMessage(text, Kind.Info, false, L.T("已结束"), taskReport);
         // 开发模式：「为什么停？」点一个（点了就是回答，不是新的问题）
         if (why != null) { choices.AddRange(why); EnsureChoiceButtons(); }
         shownButtons.Clear(); wideButton = null;
@@ -753,7 +754,7 @@ internal sealed partial class GuidePanel : Form
     /// 结束的小结上接一句（「改进建议已记下」）
     public void AppendEnded(string line)
     {
-        SetMessage(fullMessage + "\n\n" + line, Kind.Info, false, L.T("已结束"));
+        SetMessage(fullMessage + "\n\n" + line, Kind.Info, false, L.T("已结束"), terminalReport);
         shownButtons.Clear(); wideButton = null;
         shownButtons.Add(close);
         buttonsShown = true;
@@ -1000,6 +1001,30 @@ internal sealed partial class GuidePanel : Form
         SetMessage(text, Kind.Done, false, L.T("做完了 ✓"));
         SetButtons(null, false, false, false);
     }
+
+    public void ShowTaskReport(string text, string status, bool finalized, string? open = null)
+    {
+        SetMessage(text, Kind.Info, false, status, taskReport: true);
+        SetButtons(open, false, false, false);
+        if (finalized)
+        {
+            shownButtons.Add(close);
+            buttonsShown = true;
+            Relayout();
+        }
+    }
+
+    internal bool TaskReportContrastForTest => terminalReport && BackColor == Color.Black && messageHost.BackColor == Color.Black
+        && message.ForeColor == Color.White;
+    internal bool TaskReportCloseForTest => shownButtons.Contains(close);
+    internal bool ConfirmButtonsForReportTest => shownButtons.Contains(change) && shownButtons.Contains(keep);
+    internal bool OptionsForReportTest => choices.Count > 0;
+    internal bool OffscreenReportFixture;
+    protected override void SetVisibleCore(bool value)
+    {
+        if (!value || !OffscreenReportFixture) base.SetVisibleCore(value);
+    }
+    internal bool TaskReportMaySpeak => terminalReport && Visible && !Collapsed && !tucked && !hiddenAll;
 
     public void ShowBusy(string text)
     {
@@ -1301,8 +1326,20 @@ internal sealed partial class GuidePanel : Form
 
     public string CurrentMessage => messageShown ? fullMessage : "";
 
-    private void SetMessage(string text, Kind kind, bool isBusy, string pillText)
+    private void TaskReportStyle(bool enabled)
     {
+        if (enabled == terminalReport) return;
+        terminalReport = enabled;
+        BackColor = enabled ? Color.Black : back;
+        title.ForeColor = enabled ? Color.White : fore;
+        hint.ForeColor = enabled ? Color.Silver : dim;
+        footnote.ForeColor = enabled ? Color.Silver : dim;
+        modeHint.ForeColor = enabled ? Color.Silver : dim;
+    }
+
+    private void SetMessage(string text, Kind kind, bool isBusy, string pillText, bool taskReport = false)
+    {
+        TaskReportStyle(taskReport);
         StopCountdown();
         if (listEditing) { listEditing = false; SetFieldPrompt(null); }
         if (pillText != L.T("要下载语音模型")) downloadShown = false;
@@ -1316,7 +1353,8 @@ internal sealed partial class GuidePanel : Form
         message.Text = collapsedMessage;
         // 长长的一段（步骤清单）不整段标红：只有短的出错提示是红的
         bool longText = text.Count(c => c == '\n') > 6;
-        message.ForeColor = kind switch { Kind.Error when !longText => errorColor, Kind.Done => doneColor, _ => fore };
+        message.ForeColor = taskReport ? Color.White : kind switch { Kind.Error when !longText => errorColor, Kind.Done => doneColor, _ => fore };
+        messageHost.BackColor = taskReport ? Color.Black : BackColor;
         busy = isBusy;
         messageShown = true;
     }
@@ -1485,7 +1523,7 @@ internal sealed partial class GuidePanel : Form
             // 最多占屏幕的 45%：再多就在这一块里滚（滚到最后，看到最新的）
             int maxH = (int)(wa.Height * 0.45);
             int hostH = ms.Height + 2;
-            messageHost.BackColor = BackColor;
+            messageHost.BackColor = terminalReport ? Color.Black : BackColor;
             // 只在放不下时才能滚（只上下滚）；字一直按宽度换行，不会出横的滚动条
             messageHost.AutoScroll = hostH > maxH;
             if (hostH > maxH)
@@ -1495,7 +1533,7 @@ internal sealed partial class GuidePanel : Form
                 messageHost.SetBounds(pad + off, y, mw, maxH);
                 message.SetBounds(0, 0, mw - bar - 2, ms.Height + 2);
                 messageHost.AutoScrollMinSize = new Size(0, ms.Height + 2);
-                messageHost.AutoScrollPosition = new Point(0, ms.Height);
+                messageHost.AutoScrollPosition = terminalReport ? Point.Empty : new Point(0, ms.Height);
                 hostH = maxH;
             }
             else
@@ -1516,8 +1554,8 @@ internal sealed partial class GuidePanel : Form
             {
                 expandAll.Text = showAll ? L.T("收起") : L.T("展开全部");
                 expandAll.Font = modeHint.Font;
-                expandAll.ForeColor = TitlePurple;
-                expandAll.BackColor = BackColor;
+                expandAll.ForeColor = terminalReport ? Color.White : TitlePurple;
+                expandAll.BackColor = terminalReport ? Color.Black : BackColor;
                 int xw = TextRenderer.MeasureText(expandAll.Text, expandAll.Font).Width + (int)(12 * s);
                 expandAll.SetBounds(pad, y - gap / 2, xw, (int)(22 * s));
                 y += (int)(22 * s);

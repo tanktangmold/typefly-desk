@@ -293,5 +293,9 @@
  "：": ": ",
  "；": "; ",
  "；成果 {0} 个：{1}": "; {0} Ergebnisse: {1}",
- "（要加一行：按 Shift+回车换行）": "(Zeile hinzufügen: Umschalt+Eingabe)"
+ "（要加一行：按 Shift+回车换行）": "(Zeile hinzufügen: Umschalt+Eingabe)",
+  "朗读语音任务的结果": "Ergebnisse von Sprachaufgaben vorlesen",
+  "只在任务结束后朗读一次结果状态。使用已安装的 Windows 声音，不朗读任务详情。": "Liest nur den Endstatus einmal mit einer installierten Windows-Stimme vor. Aufgabendetails bleiben stumm.",
+  "完成状态已核实。详情在下方。": "Abschluss bestätigt. Einzelheiten stehen unten.",
+  "回答已准备好。详情在下方。": "Die Antwort ist fertig. Einzelheiten stehen unten."
 }

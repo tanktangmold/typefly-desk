@@ -7,19 +7,20 @@ namespace TypeflyGuide;
 internal static class Log
 {
     /// 测试用的那一份（放在 ...\TypeflyTest\ 下面）：日志、任务记录、改进建议都写在测试自己的文件夹里，碰不到你正在用的那一份
-    public static string Folder { get; } = TestFolder() ??
+    public static string Folder => TestFolder() ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Typefly");
 
     public static bool IsTestCopy => TestFolder() != null;
 
     private static string? TestFolder()
     {
+        if (Program.FixtureDataPath is { } fixture) return fixture;
         var dir = AppContext.BaseDirectory;
         int i = dir.IndexOf(@"\TypeflyTest\", StringComparison.OrdinalIgnoreCase);
         return i < 0 ? null : Path.Combine(dir[..(i + @"\TypeflyTest".Length)], "appdata");
     }
 
-    private static readonly string FilePath = Path.Combine(Folder, "guide-log.txt");
+    private static string FilePath => Path.Combine(Folder, "guide-log.txt");
     private static readonly object Gate = new();
 
     /// 测试时把每一步的详细内容也写下来（只在 --e2e 里打开）

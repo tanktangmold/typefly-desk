@@ -3,6 +3,8 @@ namespace TypeflyGuide;
 internal static class Program
 {
     public const string Version = "0.10.0";
+    internal static bool FixtureMode { get; private set; }
+    internal static string? FixtureDataPath { get; private set; }
 
     /// 界面线程：别的线程要动窗口时用 Ui.BeginInvoke
     public static Control Ui { get; private set; } = null!;
@@ -20,6 +22,9 @@ internal static class Program
     private static int Main(string[] args)
     {
         var cmd = args.Length > 0 ? args[0] : "--ask";
+        FixtureMode = cmd is not ("--ask" or "--background" or "--welcome" or "--close" or "--quit");
+        if (cmd == "--task-report-test")
+            FixtureDataPath = Path.Combine(Path.GetTempPath(), "typefly-report-fixture-" + Guid.NewGuid().ToString("N"));
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         if (cmd == "--idle" && args.Length > 1)
         {
@@ -51,7 +56,7 @@ internal static class Program
             ApplicationConfiguration.Initialize();
             return TaskHistoryForm.RunTest(args.Length > 1 ? args[1] : null);
         }
-        if (cmd is "--self-test" or "--e2e" or "--find-switch" or "--voice-test" or "--click-block" or "--ext-check" or "--desk-test" or "--long-test")
+        if (cmd is "--self-test" or "--e2e" or "--find-switch" or "--voice-test" or "--click-block" or "--ext-check" or "--desk-test" or "--long-test" or "--task-report-test")
         {
             ApplicationConfiguration.Initialize();
             Ui = new HostWindow(false);
@@ -66,6 +71,7 @@ internal static class Program
                         "--self-test" => await SelfTest.RunAsync(args),
                         "--desk-test" => await SelfTestDesk.RunAloneAsync(args),
                         "--long-test" => await LongTaskTest.RunAsync(args),
+                        "--task-report-test" => Guide.TaskReportUiTest(args),
                         "--find-switch" => await SelfTest.FindSwitchAsync(args),
                         "--voice-test" => await SelfTest.VoiceTestAsync(args),
                         "--click-block" => await SelfTest.ClickBlockAsync(args),
