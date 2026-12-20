@@ -1,4 +1,5 @@
 {
+ "Keynote：未确认这一步已完成。请选中准确的对象，再点「下一步」重新检查。": "Keynote: No se pudo confirmar este paso. Selecciona el objeto correcto y pulsa «Siguiente» para volver a comprobarlo.",
   "无法确认目标。请打开正确的页面或文件，然后再试一次。": "No se pudo verificar el destino. Abre la página o el archivo correctos y vuelve a intentarlo.",
  "用 Keynote 打开": "Abrir en Keynote",
  "%@ 的技能": "Cómo se hace: %@",
@@ -872,5 +873,14 @@
  "Typefly 指针动画速度": "Velocidad de animación del puntero de Typefly",
  "慢速": "Lenta",
  "快速": "Rápida",
- "只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。": "Solo cambia cómo se mueve el puntero de Typefly hacia el objetivo. La velocidad del puntero del sistema y las confirmaciones de seguridad no cambian."
+ "只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。": "Solo cambia cómo se mueve el puntero de Typefly hacia el objetivo. La velocidad del puntero del sistema y las confirmaciones de seguridad no cambian.",
+  "任务结果": "Resultado de la tarea",
+  "未确认全部完成。": "No se pudo confirmar que se completara todo.",
+  "未确认全部完成。%@": "No se pudo confirmar que se completara todo. %@",
+  "已停止。已发生的改动不会撤销。": "Detenido. No se deshicieron los cambios ya realizados.",
+  "已停止。%@": "Detenido. %@",
+  "操作记录（不等于已核实的改动）：": "Acciones intentadas (no confirman cambios):",
+  "请查看下方结果，核对还有什么没做完。": "Revisa los resultados de abajo para ver qué falta.",
+  "清单：记录完成 %lld 条，跳过 %lld 条。": "Lista: %lld marcados como completados y %lld omitidos.",
+  "没有已核实的改动可报告。": "No hay cambios verificados que informar."
 }

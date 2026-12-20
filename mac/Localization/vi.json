@@ -1,4 +1,5 @@
 {
+ "Keynote：未确认这一步已完成。请选中准确的对象，再点「下一步」重新检查。": "Keynote: Không thể xác nhận bước này đã hoàn tất. Chọn đúng đối tượng rồi bấm “Tiếp theo” để kiểm tra lại.",
   "无法确认目标。请打开正确的页面或文件，然后再试一次。": "Không thể xác minh mục tiêu. Hãy mở đúng trang hoặc tệp rồi thử lại.",
  "用 Keynote 打开": "Mở trong Keynote",
  "%@ 的技能": "Cách làm: %@",
@@ -872,5 +873,14 @@
  "Typefly 指针动画速度": "Tốc độ chuyển động của con trỏ Typefly",
  "慢速": "Chậm",
  "快速": "Nhanh",
- "只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。": "Chỉ thay đổi cách con trỏ Typefly di chuyển đến mục tiêu. Tốc độ con trỏ hệ thống và các bước xác nhận an toàn không thay đổi."
+ "只调整小飞指针飞向目标的动画，不改变系统鼠标速度或安全确认。": "Chỉ thay đổi cách con trỏ Typefly di chuyển đến mục tiêu. Tốc độ con trỏ hệ thống và các bước xác nhận an toàn không thay đổi.",
+  "任务结果": "Kết quả tác vụ",
+  "未确认全部完成。": "Chưa xác nhận hoàn tất toàn bộ.",
+  "未确认全部完成。%@": "Chưa xác nhận hoàn tất toàn bộ. %@",
+  "已停止。已发生的改动不会撤销。": "Đã dừng. Những thay đổi đã thực hiện không bị hoàn tác.",
+  "已停止。%@": "Đã dừng. %@",
+  "操作记录（不等于已核实的改动）：": "Các thao tác đã thử (không xác nhận có thay đổi):",
+  "请查看下方结果，核对还有什么没做完。": "Xem kết quả bên dưới để kiểm tra phần còn lại.",
+  "清单：记录完成 %lld 条，跳过 %lld 条。": "Danh sách: %lld mục đánh dấu hoàn tất, %lld mục đã bỏ qua.",
+  "没有已核实的改动可报告。": "Không có thay đổi nào đã được xác minh."
 }

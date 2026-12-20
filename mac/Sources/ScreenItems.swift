@@ -20,6 +20,7 @@ struct ScreenItem {
     var web = false
     var element: AXUIElement?
     var role = ""
+    var axIdentifier = ""    // optional stable AX identity captured with this observation
     /// 试验（--ext）：扩展读到的网页里的东西，按它在网页里的编号做（没有辅助功能元素）
     var webRef: WebRef?
 
@@ -110,7 +111,8 @@ extension AX {
     static func itemName(_ e: AXUIElement, kind: String) -> String {
         var n = name(e)
         if n.isEmpty, ScreenItem.inputKinds.contains(kind) { n = string(e, kAXPlaceholderValueAttribute) ?? "" }
-        if n.isEmpty, kind == "cell" || kind == "item" || kind == "image button" || kind == "row" {
+        if n.isEmpty, kind == "slide object" { n = value(e) }
+        if n.isEmpty, kind == "cell" || kind == "item" || kind == "image button" || kind == "row" || kind == "slide object" {
             n = textsBelow(e, limit: 4).joined(separator: " ")
         }
         return clean(n)
@@ -141,21 +143,30 @@ extension AX {
     static func collect(in w: AXUIElement, frame: CGRect) -> [ScreenItem] { labelled(collectItems(in: w, windowFrame: frame, budget: 0.8).items) }
 
     /// 任务窗口里看得见的东西（窗口里、没被滚出去的）：控件和字。最多看 4000 项、1.5 秒；超过 350 项先去掉没名字的
-    static func readItems(in task: TaskWindow) -> [ScreenItem] {
+    static func readItems(in task: TaskWindow, includeKeynoteObjects: Bool = false) -> [ScreenItem] {
         guard let w = window(task), let wf = frame(w) else { return [] }
         AXUIElementSetMessagingTimeout(w, 1.0)
-        var items = collectItems(in: w, windowFrame: wf)
+        let keynote = includeKeynoteObjects && isKeynote(task)
+        var items = collectItems(in: w, windowFrame: wf, keynote: keynote)
         // 网页刚打开时第一次问，网页那一块常常还是空的：等一下再读一次
         // 还是空的：Chrome 系、Electron 的网页要叫一声才把辅助功能打开（只叫任务窗口那个 App）
         if items.webEmpty {
             usleep(400_000)
-            items = collectItems(in: w, windowFrame: wf)
+            items = collectItems(in: w, windowFrame: wf, keynote: keynote)
             if items.webEmpty && wakeWebTree(pid: task.pid) {
                 usleep(800_000)
-                items = collectItems(in: w, windowFrame: wf)
+                items = collectItems(in: w, windowFrame: wf, keynote: keynote)
             }
         }
         return number(labelled(items.items))
+    }
+
+    /// One bounded, non-deduplicated read for a precise Keynote action. If reading the
+    /// document was incomplete, don't infer that an object is the only matching object.
+    static func keynoteVisibleTargets(in task: TaskWindow) -> [ScreenItem]? {
+        guard isKeynote(task), let w = window(task), windowID(w) == task.id, let wf = frame(w) else { return nil }
+        let snapshot = collectItems(in: w, windowFrame: wf, budget: 0.8, keynote: true, keepDuplicates: true)
+        return snapshot.truncated ? nil : snapshot.items
     }
 
     /// 试验（--ext）：浏览器窗口里网页外面的那一条（标签页、地址栏、按钮）：不往网页里面读（网页里的叫扩展读）
@@ -177,7 +188,8 @@ extension AX {
     }
 
     private static func collectItems(in w: AXUIElement, windowFrame wf: CGRect, skipWeb: Bool = false,
-                                     budget: TimeInterval = 1.5) -> (items: [ScreenItem], webEmpty: Bool, truncated: Bool) {
+                                     budget: TimeInterval = 1.5, keynote: Bool = false,
+                                     keepDuplicates: Bool = false) -> (items: [ScreenItem], webEmpty: Bool, truncated: Bool) {
         var out: [ScreenItem] = []
         var queue: [(AXUIElement, Int, Bool, CGRect)] = [(w, 0, false, wf)]
         var seen = 0
@@ -201,15 +213,19 @@ extension AX {
             if depth > 2, let f, f.width >= 1, f.height >= 1, !f.intersects(clip) { continue }
             // 滚动区、网页：里面的东西只算露出来的那一块
             var inner = clip
-            if let f, r == kAXScrollAreaRole || r == "AXWebArea" { inner = clip.intersection(f) }
+            if let f, r == kAXScrollAreaRole || r == "AXWebArea" || keynote && r == "AXLayoutArea" { inner = clip.intersection(f) }
             let visible = f.map { $0.width >= 2 && $0.height >= 2 && clip.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? false
-            if let kind = itemKind(role: r, subrole: sr, web: web, actions: { actions(x) }) {
+            let kind = keynote && !web && r == KeynotePrecision.canvasObject
+                ? "slide object" : itemKind(role: r, subrole: sr, web: web, actions: { actions(x) })
+            if let kind {
                 // 网页里自己做的按钮：太大的一块（半个窗口）是整个区域，不算
                 let huge = f.map { $0.width * $0.height > wf.width * wf.height / 4 } ?? false
                 if visible, let f, !(kind == "item" && huge) {
                     let name = itemName(x, kind: kind)
-                    if !(kind == "item" && name.isEmpty) {
-                        out.append(ScreenItem(kind: kind, name: name, frame: f, state: itemState(x, kind: kind), web: web, element: x, role: r))
+                    if !((kind == "item" || kind == "slide object") && name.isEmpty) {
+                        let identifier = keynote ? string(x, KeynotePrecision.identifierAttribute) ?? "" : ""
+                        out.append(ScreenItem(kind: kind, name: name, frame: f, state: itemState(x, kind: kind),
+                                              web: web, element: x, role: r, axIdentifier: identifier))
                         if web { webItems += 1 }
                     }
                 }
@@ -226,7 +242,7 @@ extension AX {
                 else { clippedDepth = true }
             }
         }
-        return (dedup(out), webAreas > 0 && webItems == 0, clippedDepth || seen < queue.count)
+        return (keepDuplicates ? out : dedup(out), webAreas > 0 && webItems == 0, clippedDepth || seen < queue.count)
     }
 
     /// 同一个东西读出两遍（格子和它里面的字、按钮和它的字）：留下能点的那个

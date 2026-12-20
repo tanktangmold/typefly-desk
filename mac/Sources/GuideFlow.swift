@@ -209,6 +209,11 @@ final class ScreenGuide: NSObject {
     private var errorsInARow = 0
     /// 上一下「打开」点的那一块、那一步说的话：屏幕没变、AI 又让点同一块时，这次点里面的链接或字（和 Windows 0.7.1 一样）
     private var lastOpenBox: NSRect?
+    private var keynoteAttempts = KeynotePrecision.Attempts()
+    private var keynotePendingAX: KeynotePrecision.Attempt?
+    private var keynoteGoal = ""
+    private var keynoteRetryUsed = false
+    private var keynoteUnverified = false
     private var lastOpenSay = ""
     /// 在交接（AI 在看是接着做还是停下来）
     private var checkpointing = false
@@ -413,16 +418,17 @@ final class ScreenGuide: NSObject {
     private var resultShown = ""
     private var scoreLine = ""
     private var checkingScore = false
-    /// 「一起做」做完、在等自己检查的分数（够分就摆「存成技能」，不够照旧过一会儿自己关）
-    private var togetherWaiting = false
+    private var resultTogether = false
+    private var resultReport: TaskReport?
+    private var reportVoice = TaskReportVoice()
+    private var reportCheckID: UUID?
+    private var reportRendered = false
     private var finishedAt = Date.distantPast
 
     // 语音对话（Talk.swift）
     private let talk = Talk()
     /// 这次是用嘴说的：向导也开口回话，做的时候麦克风一直开着；打字问的不出声
     private var bySpeech = false
-    /// 你刚说了新的话：下次问 AI 时要它先复述一遍意思
-    private var wantsHeard = false
     /// 你在它动手的那一下里又说了话：这一下做完不算做完，再看一眼
     private var moreWords = false
     private var spokenAsks = 0
@@ -568,7 +574,7 @@ final class ScreenGuide: NSObject {
     }
 
     // MARK: 语音对话
-    // 说完一停就去做，不用按回车；它说「好的」、复述你的意思，每一步说一句；做的过程中也在听，能插话、能说「停」「继续」「结束」
+    // 普通步骤只显示，不朗读。做的过程中也在听，能插话、能说「停」「继续」「结束」。
 
     /// 点提问框里的麦克风：没在听就开始听；在听、已经说了话：说完了；什么都没说：关掉麦克风
     private func micTapped() {
@@ -664,7 +670,6 @@ final class ScreenGuide: NSObject {
         startTalking()
         if TalkWords.worthAsking(rest) { spoken(rest) }
         else {
-            Speaker.shared.say(String(localized: "在呢，你说"), .important)
             panel.showListening(String(localized: "在呢，你说…"), mic: VoiceInput.micName())
         }
     }
@@ -755,16 +760,13 @@ final class ScreenGuide: NSObject {
         guideLog.notice("voice command: \(String(describing: c), privacy: .public)")
         Speaker.shared.stop()
         if !goal.isEmpty { panel.showHeard(goalShown) } else { panel.showHeard("") }
-        let working = !goal.isEmpty && !finished
+        let working = !goal.isEmpty && (!finished || checkingScore)
         switch c {
         case .stop:
             guard working, !paused else { return }
             pause(byInput: false)
-            // 不说出「继续」两个字：你接着说「继续」时会被当成它自己的回声
-            say(String(localized: "好，停下了。"), .important)
         case .goOn:
             if paused {
-                say(String(localized: "好，接着做。"), .important)
                 if pausedByInput { resumeAfterYield() } else { resume() }
             } else if goal.isEmpty, pausedTask != nil {
                 continueTask()
@@ -772,8 +774,7 @@ final class ScreenGuide: NSObject {
                 userPressedNext()
             }
         case .quit:
-            if working { endPressed() } else { end() }
-            Speaker.shared.say(String(localized: "好。"), .important)
+            if working || pausedTask != nil { endPressed() } else { end() }
         }
     }
 
@@ -790,7 +791,7 @@ final class ScreenGuide: NSObject {
         panel.showHeard(goalShown)
         if let d = drawing {
             if Drawing.closes(t) != nil { d.stop(); drawing = nil; closePaper(); paperClosed(); return }
-            d.add(t); say(Self.yes(t), .ack); return
+            d.add(t); return
         }
         history.append("While the guide was working the user said: \"\(t)\". These newest words win over the earlier ones. If they say a step was wrong, correct what that step did"
                        + (changesText().map { " (\($0.prefix(500)))" } ?? "") + ". "
@@ -798,8 +799,6 @@ final class ScreenGuide: NSObject {
         noteLines += 1
         dropQueued()
         queuedItems = []
-        wantsHeard = true
-        say(Self.yes(t), .ack)
         if paused { resume(); return }
         if doing { moreWords = true; return }
         if !stepActed {
@@ -810,20 +809,14 @@ final class ScreenGuide: NSObject {
         later(0.05) { [weak self] in self?.lookAgain() }
     }
 
-    /// 开口说一句（只在你用嘴说的时候）
-    private func say(_ text: String, _ kind: Speaker.Kind) {
+    /// Only a real question is voiced before the terminal report. The microphone and
+    /// user/permission confirmation UI are unchanged. Typed work still stays silent.
+    private func speakQuestion(_ text: String) {
         guard bySpeech else { return }
-        Speaker.shared.say(text, kind)
+        Speaker.shared.say(text, .important)
     }
 
-    /// 「好的」：跟着你说的语言
     static func yes(_ text: String) -> String { ReplyStyle.current.yes(UserLanguage.current) }
-
-    /// 做到下一步：「好的，把库存改成 20」
-    private func sayStep(_ text: String) {
-        let lead = doneSays.isEmpty ? "" : Self.yes(text).dropLast() + (UserLanguage.current.hasPrefix("zh") || UserLanguage.current.hasPrefix("ja") ? "，" : ", ")
-        say(lead + text, .step)
-    }
 
     /// 提问框里按回车
     private func submitted(_ text: String) {
@@ -907,7 +900,7 @@ final class ScreenGuide: NSObject {
         panel.onHandOver = { [weak self] in self?.handOver() }
         panel.onMic = { [weak self] in self?.micTapped() }
         Speaker.shared.onChange = { [weak self] in self?.panel.voiceChanged() }
-        panel.onSay = { [weak self] text, kind in if kind == .step { self?.sayStep(text) } else { self?.say(text, kind) } }
+        panel.onVoiceQuestion = { [weak self] in self?.speakQuestion($0) }
         panel.onFill = { [weak self] in self?.fill() }
         panel.onCopy = { [weak self] in self?.copy() }
         panel.onRun = { [weak self] in self?.runCommand() }
@@ -996,14 +989,15 @@ final class ScreenGuide: NSObject {
             logSkipped(p.recipe, values: p.values, scheduleID: id)
         }
         // 用技能做的这一次还没记下（没做完就关了）：运行记录.md 记一行（在自己检查的等检查完再记）
+        let completed = finished && resultReport?.outcome != .partial && resultReport?.outcome != .stopped
         if let run = recipeRun, !run.finished, record?.pending != true {
-            closeRecipe(run, outputs: outputs, result: finished ? String(localized: "做完了")
+            closeRecipe(run, outputs: outputs, result: completed ? String(localized: "做完了")
                             : run.failed.isEmpty ? String(localized: "向导关掉了，没做完") : String(localized: "\(run.failed)，没做完"), score: -1,
-                        ok: finished ? true : run.failed.isEmpty ? nil : false)
+                        ok: completed ? true : run.failed.isEmpty ? nil : false)
         }
         // 「为什么停」没回答就关了：照样存记录；这个任务还没存的也存上
         flushWhy()
-        saveRecord(finished ? "done" : "closed")
+        saveRecord(completed ? "done" : "closed")
         stopUserRec()
         stopWork()
         for m in [inputMonitor, clickMonitor, escMonitor, localEscMonitor] { if let m { NSEvent.removeMonitor(m) } }
@@ -1052,7 +1046,6 @@ final class ScreenGuide: NSObject {
         if talk.on { talk.stop(); talkEnded() }
         Speaker.shared.stop()
         bySpeech = false
-        wantsHeard = false
         moreWords = false
         talkContext = ""
         pointed = nil
@@ -1135,7 +1128,10 @@ final class ScreenGuide: NSObject {
         resultShown = ""
         scoreLine = ""
         checkingScore = false
-        togetherWaiting = false
+        resultTogether = false
+        resultReport = nil
+        reportCheckID = nil
+        reportRendered = false
         Self.recipeMode = nil
     }
 
@@ -1339,21 +1335,7 @@ final class ScreenGuide: NSObject {
         // 走权限走到一半点了「结束」：下次打开不再接着走
         if setup.isShown { SetupGuide.clearResume(); end(); return }
         guard !ending else { return }
-        // 停下的任务：不做了（本机存的那份删掉）
-        if pausedTask != nil || resumeFromFile {
-            PausedTask.clear()
-            pausedTask = nil
-            resumeFromFile = false
-            guideLog.notice("stopped task: dropped")
-        }
-        // 长任务：你点了「结束」就是不做了：清单、原文、页面编号和看到哪都删掉（只有关掉、停下的才留着接着做）
-        if long != nil {
-            LongTaskState.clear()
-            long = nil
-            longEditing = false
-            guideLog.notice("long task: ended by the user, checklist and page labels deleted")
-        }
-        guard endSummary() != nil else { end(); return }
+        guard endSummary() != nil else { discardContinuation(); end(); return }
         if doing {
             ending = true
             guideLog.notice("ending: waiting for the action in hand")
@@ -1364,11 +1346,29 @@ final class ScreenGuide: NSObject {
         finishEnd()
     }
 
+    private func discardContinuation() {
+        if pausedTask != nil || resumeFromFile {
+            PausedTask.clear()
+            pausedTask = nil
+            resumeFromFile = false
+            guideLog.notice("stopped task: dropped")
+        }
+        if long != nil {
+            LongTaskState.clear()
+            long = nil
+            longEditing = false
+            guideLog.notice("long task: ended by the user, checklist and page labels deleted")
+        }
+    }
+
     private func finishEnd() {
         ending = false
         guard active else { return }
-        guard var summary = endSummary() else { end(); return }
-        guideLog.notice("ended: stopped here (nothing undone), \(Set(self.doneSays).count) steps done")
+        guard var summary = endSummary() else { discardContinuation(); end(); return }
+        let spokenTask = bySpeech
+        let report = Self.taskReport(.stopped, "")
+        discardContinuation()
+        guideLog.notice("ended: stopped here (nothing undone), \(Set(self.doneSays).count) action notes, not a completion verdict")
         let rec = record
         let tookOver = pausedByInput
         var askWhy = false
@@ -1392,27 +1392,32 @@ final class ScreenGuide: NSObject {
         stopWork()
         if askWhy, let rec {
             askingWhy = rec
-            panel.showEnded(summary + "\n\n" + String(localized: "（开发模式）为什么停？点一个，帮向导改进："), why: ReviewCards.whyOptions)
+            panel.showEnded(report.text + "\n\n" + summary + "\n\n" + String(localized: "（开发模式）为什么停？点一个，帮向导改进："), why: ReviewCards.whyOptions)
             guideLog.notice("review: asking why it stopped")
-            return
+        } else {
+            panel.showEnded(report.text + "\n\n" + summary)
         }
-        panel.showEnded(summary)
+        speakReport(report, enabled: spokenTask)
     }
 
     /// 结束时给你看的小结；没在做任务（还没问、做完了、出错了还什么都没做）就是 nil
     private func endSummary() -> String? {
-        guard active, !goal.isEmpty, !finished, !setup.isShown else { return nil }
-        guard panel.isBusy || paused || doing || !doneSays.isEmpty || asking != nil || current != nil else { return nil }
+        guard active, !setup.isShown, (!finished || checkingScore), !goal.isEmpty || pausedTask != nil || long != nil else { return nil }
+        guard panel.isBusy || paused || doing || !doneSays.isEmpty || asking != nil || current != nil
+            || awaitingPlan || confirmingPlan || pausedTask != nil || long != nil || checkingScore else { return nil }
         var did: [String] = []
-        for say in doneSays where !did.contains(say) { did.append(say) }
-        var text = String(localized: "已结束：停在这里了。改过的地方都留着，没有撤销。")
-        text += "\n\n" + String(localized: "做了这些：")
-        if did.isEmpty { text += String(localized: "还没动任何东西。") }
-        for (i, say) in did.enumerated() { text += "\n\(i + 1). \(say)" }
-        if let changed = changesText() { text += "\n\n" + changed }
-        let want = goalShown.count > 40 ? String(goalShown.prefix(40)) + "…" : goalShown
-        text += "\n\n" + String(localized: "还没做：") + String(localized: "「\(want)」还没做完。剩下的可以你自己做，也可以再问一次。")
-        return text
+        for step in (doneSays.isEmpty ? pausedTask?.doneSays ?? [] : doneSays) where !did.contains(step) { did.append(step) }
+        var detail: [String] = []
+        if let changed = changesText() { detail.append(changed) } else { detail.append(String(localized: "没有已核实的改动可报告。")) }
+        if !did.isEmpty {
+            detail.append(String(localized: "操作记录（不等于已核实的改动）：") + did.enumerated().map { "\n\($0.offset + 1). \($0.element)" }.joined())
+        }
+        let goal = goalShown.isEmpty ? pausedTask?.goalShown ?? long?.goal ?? "" : goalShown
+        let want = goal.count > 40 ? String(goal.prefix(40)) + "…" : goal
+        if !want.isEmpty {
+            detail.append(String(localized: "还没做：") + String(localized: "「\(want)」还没做完。剩下的可以你自己做，也可以再问一次。"))
+        }
+        return detail.joined(separator: "\n\n")
     }
 
     /// 你自己的点击、滚轮、按键（向导自己送的不算）：向导在操作、你在任务窗口里动了 → 先停下（「你在操作，我先停下」）。
@@ -1605,9 +1610,7 @@ final class ScreenGuide: NSObject {
                     if let s = Self.screen(of: w) { screen = s }
                 }
             }
-            wantsHeard = true
             spokenAsks = 0
-            say(Self.yes(q), .ack)
             panel.showHeard(q)
         }
         moreWords = false
@@ -1629,6 +1632,7 @@ final class ScreenGuide: NSObject {
                 panel.setFieldPrompt(nil)
             }
         }
+        reportVoice = TaskReportVoice()
         // 在做一个任务了：小条上至少有「结束」；「做事的时候面板默认」从这里起算（和 Windows 的 InTask 一样）
         panel.working = true
         // 这一次：照着做法做的（开始做了）、做的时候记下的步骤、成果
@@ -1643,7 +1647,10 @@ final class ScreenGuide: NSObject {
         resultShown = ""
         scoreLine = ""
         checkingScore = false
-        togetherWaiting = false
+        resultTogether = false
+        resultReport = nil
+        reportCheckID = nil
+        reportRendered = false
         collecting = nil
         outputs = nil
         shownOutput = nil
@@ -1750,7 +1757,6 @@ final class ScreenGuide: NSObject {
               Drawing.fakeLines != nil || HostAI.hostAPI() >= 3 && !HostAI.blockedForTest else { return false }
         guideLog.notice("drawing: \(shown ? "the paper is open" : "new paper", privacy: .public)")
         plan = GuidePlan()
-        wantsHeard = false
         let d = Drawing(q, buddy: buddy)
         drawing = d
         panel.showBusy(shown ? String(localized: "想想怎么改…") : String(localized: "想想怎么画…"), pill: String(localized: "在画画…"))
@@ -1759,7 +1765,6 @@ final class ScreenGuide: NSObject {
         d.onSay = { [weak self] t in
             guard let self, self.drawing === d else { return }
             self.panel.showBusy(t, pill: String(localized: "在画画…"))
-            self.say(t, .ack)
         }
         d.onOther = { [weak self] in
             guard let self, self.drawing === d else { return }
@@ -1768,7 +1773,6 @@ final class ScreenGuide: NSObject {
             // 画板会挡住要做的事（向导自己截图时也看不见它）：画已经存好，先收起来
             self.closePaper()
             self.plan = nil
-            self.wantsHeard = self.bySpeech
             if Self.mode == .goal && Self.liveOn && !LiveSteps.needsPlan(q) { self.plan = GuidePlan(); self.startPlan(nil) }
             else if Self.mode == .goal { self.makePlan() } else { self.lookAgain() }
         }
@@ -1789,8 +1793,8 @@ final class ScreenGuide: NSObject {
             let desk = file?.deletingLastPathComponent().lastPathComponent == "Desktop"
             let place = file.map { desk ? String(localized: "存在桌面上了（\($0.lastPathComponent)）") : String(localized: "存在「图片」文件夹里了（\($0.lastPathComponent)）") }
                 ?? String(localized: "没能存成文件，画还在画纸上")
-            self.result((said.isEmpty ? String(localized: "画好了\(name)") : said.trimmingCharacters(in: CharacterSet(charactersIn: "。.!！"))) + "，" + place + "。"
-                        + (self.bySpeech ? String(localized: "还想加点什么，接着说。") : ""))
+            self.result((said.isEmpty ? String(localized: "画好了\(name)") : said.trimmingCharacters(in: CharacterSet(charactersIn: "。.!！"))) + "，" + place + "。",
+                        outcome: file == nil ? .partial : .complete)
         }
         DrawBoard.shared.onClosed = { [weak self] in if let self, self.drawing != nil { self.endPressed() } }
         d.start(on: screen ?? Self.mouseScreen())
@@ -2199,7 +2203,6 @@ final class ScreenGuide: NSObject {
         unpause()
         asking = nil
         guideLog.notice("answered the guide's question: \(answer.count) chars")
-        say(Self.yes(answer), .ack)
         if let pending = pendingFill {
             pendingFill = nil
             fieldAnswered(answer, question: q, pending: pending)
@@ -2227,42 +2230,79 @@ final class ScreenGuide: NSObject {
         }
     }
 
-    /// 「帮我做」做完了：告诉你结果、改了哪些（改前 → 改后；没记下改动就列做了哪些步）。不自己关，你看完点「关闭」、按 Esc 或「结束」
-    private func result(_ text: String?) {
+    /// Titles follow the conversation's voice, not the language of the OS or the observed app.
+    private static func reportLabel(_ key: String, _ args: CVarArg...) -> String {
+        let locale = UserLanguage.current
+        let short = locale.split(separator: "-").first.map(String.init) ?? "en"
+        var preferred = [locale, short, "en"]
+        if short == "zh" {
+            preferred = locale.hasPrefix("zh-TW") || locale.hasPrefix("zh-HK") || locale.contains("Hant") ? ["zh-Hant", "zh-Hans"] : ["zh-Hans"]
+        }
+        let bundle = preferred.compactMap { Bundle.main.path(forResource: $0, ofType: "lproj").flatMap(Bundle.init(path:)) }.first
+        let template = (bundle ?? Bundle.main).localizedString(forKey: key, value: key, table: nil)
+        return args.isEmpty ? template : String(format: template, locale: Locale(identifier: locale), arguments: args)
+    }
+
+    /// Build a single spoken/visible summary; supporting detail can update without repeating it.
+    private static func taskReport(_ outcome: TaskReport.Outcome, _ detail: String) -> TaskReport {
+        // Apply the existing language rule before rendering (not later in playback), so the spoken
+        // summary is identical to the visible summary. Full original regular text remains below.
+        let s = UserLanguage.speakable(TaskReport.concise(detail)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text: String
+        switch outcome {
+        case .answer: text = s.isEmpty ? reportLabel("任务结果") : s
+        case .complete: text = s.isEmpty ? reportLabel("做完了。") : reportLabel("做完了。%@", s)
+        case .partial: text = s.isEmpty ? reportLabel("未确认全部完成。") : reportLabel("未确认全部完成。%@", s)
+        case .stopped: text = s.isEmpty ? reportLabel("已停止。已发生的改动不会撤销。") : reportLabel("已停止。%@", s)
+        }
+        return TaskReport(outcome: outcome, text: text)
+    }
+
+    private func speakReport(_ report: TaskReport, enabled: Bool? = nil) {
+        if let text = reportVoice.take(report, enabled: (enabled ?? bySpeech) && Speaker.on) {
+            Speaker.shared.say(text, .report)
+        }
+    }
+
+    /// Finish all modes through the same result card. Existing verified changes, output
+    /// buttons, skill history and full detail remain available under the compact report.
+    private func result(_ text: String?, outcome: TaskReport.Outcome? = nil, overview: String? = nil, together: Bool = false) {
+        guard active, !goal.isEmpty, !finished, !ending, !paused else { return }
         if moreWords { lookAgain(); return }
         finished = true
         panel.setRun(canPause: false, step: 0, max: 0)
         current = nil
         clearPoint()
         buddy.state = .idle
-        var out = String(localized: "做完了 ✓")
-        // 「好了 ✓ 已改成…」「填好了 ✓ 看一眼…」：只留 ✓ 后面的话
-        var said = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if let tick = said.firstIndex(of: "✓"), said.distance(from: said.startIndex, to: tick) < 8 {
-            said = String(said[said.index(after: tick)...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if !said.isEmpty { out += " " + said }
-        say(said.isEmpty ? String(localized: "做完了。") : String(localized: "做完了。\(said)"), .important)
+        if together { stopUserRec(keep: true) }
+        let said = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var did: [String] = []
-        for say in doneSays where !did.contains(say) { did.append(say) }
+        for step in doneSays where !did.contains(step) { did.append(step) }
+        let shouldCheck = !did.isEmpty && (!together || Self.autoWanted) && (outcome == nil || outcome == .complete)
+        resultReport = Self.taskReport(outcome ?? (shouldCheck ? .complete : .answer), overview ?? said)
+        var detail: [String] = []
+        if !said.isEmpty && !said.replacingOccurrences(of: "✓", with: "").trimmingCharacters(in: .whitespaces).isEmpty
+            && said != String(localized: "好了 ✓") {
+            detail.append(said)
+        }
         if let changed = changesText() {
-            out += "\n\n" + changed + "\n\n" + String(localized: "改过的都留着；要改回去，照着「改前」改。")
+            detail.append(changed + "\n\n" + String(localized: "改过的都留着；要改回去，照着「改前」改。"))
         } else if !did.isEmpty {
-            out += "\n\n" + String(localized: "做了这些：")
-            for (i, say) in did.enumerated() { out += "\n\(i + 1). \(say)" }
+            detail.append(String(localized: "操作记录（不等于已核实的改动）：") + did.enumerated().map { "\n\($0.offset + 1). \($0.element)" }.joined())
         }
         panel.quietRun = false
-        guideLog.notice("goal done: \(did.count) steps, \(self.changes.count) changes listed")
+        guideLog.notice("result candidate: \(did.count) steps, \(self.changes.count) changes listed")
         if let run = recipeRun {
-            out += "\n\n" + String(localized: "用技能「\(run.recipe.name)」：照着做了 \(run.local) 步，问了 AI \(run.asked) 次。")
+            detail.append(String(localized: "用技能「\(run.recipe.name)」：照着做了 \(run.local) 步，问了 AI \(run.asked) 次。"))
         }
         finishedAt = Date()
-        resultShown = out
+        resultShown = detail.joined(separator: "\n\n")
+        resultTogether = together
         scoreLine = ""
-        canSaveRecipe = false
-        // 成果是个文件（后台查的、要表格网页文档的）：打开给你看，结果上加「一起看」（和 Windows 0.6.6 一样）
-        showOutput()
-        // 成果：新下载好的文件抄进成果文件夹（还在下载的等一会儿），摆在结果上，带「打开文件夹」
+        canSaveRecipe = together && Self.mode == .point && Self.offerRecipes && !goal.isEmpty && recipeRun == nil && recordedSteps >= 2
+        checkingScore = shouldCheck
+        // These stay as optional result details; they may arrive after the single spoken summary.
+        if !together { showOutput() }
         if let o = outputs {
             let job: Task<[URL], Never> = Task { @MainActor [weak self] in
                 let got = await o.collectDownloads()
@@ -2271,21 +2311,40 @@ final class ScreenGuide: NSObject {
             }
             collecting = job
         }
-        // 做了事的：再看一眼屏幕，问 AI「真的做完了吗」，分数接在结果后面（和 Windows 版一样）
-        if !goal.isEmpty && !doneSays.isEmpty {
-            checkingScore = true
-            showResultCard()
-            scoreAndRecord(out)
-            return
-        }
         showResultCard()
+        if shouldCheck {
+            let checkID = UUID()
+            reportCheckID = checkID
+            Task { @MainActor [weak self] in
+                // The pre-existing audit can take much longer. Don't silently leave the user
+                // with no closure; a late audit can add detail, not a different spoken outcome.
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard let self, self.active, self.finished, self.reportCheckID == checkID else { return }
+                self.resolveReportCheck(nil)
+                self.showResultCard()
+            }
+            scoreAndRecord()
+        }
     }
 
-    /// 结果卡片：做了什么、成果（文件、「打开文件夹」）、自己检查的分数；够分的能「存成技能」。together：「一起做」的（「好了 ✓」）
-    private func showResultCard(together: Bool = false) {
-        var text = resultShown
+    private func resolveReportCheck(_ score: TaskScore?) {
+        guard checkingScore else { return }
+        checkingScore = false
+        reportCheckID = nil
+        guard let report = resultReport, report.outcome == .complete else { return }
+        if TaskReport.afterCheck(report.outcome, score: score?.score, missing: score?.missing ?? "") == .partial {
+            let missing = score?.missing.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            resultReport = Self.taskReport(.partial, missing.isEmpty ? Self.reportLabel("请查看下方结果，核对还有什么没做完。") : missing)
+        }
+    }
+
+    /// Redraws from downloads/audits must not replay the report.
+    private func showResultCard() {
+        let together = resultTogether
+        var text = checkingScore ? String(localized: "自己检查中…") : (resultReport?.text ?? String(localized: "任务结果"))
+        if !resultShown.isEmpty && !text.hasSuffix(resultShown) { text += "\n\n" + resultShown }
         if let list = outputs?.listText() { text += "\n\n" + list }
-        if checkingScore { text += "\n\n" + String(localized: "自己检查中…") } else if !scoreLine.isEmpty { text += "\n\n" + scoreLine }
+        if !checkingScore && !scoreLine.isEmpty { text += "\n\n" + scoreLine }
         var actions: [GuidePanel.CardAction] = []
         // 打开给你看了的成果：「一起看」放最前面（和 Windows 0.6.6 一样）
         if shownOutput != nil && !together {
@@ -2301,7 +2360,23 @@ final class ScreenGuide: NSObject {
         if let o = outputs, !o.files.isEmpty {
             actions.append(.init(title: String(localized: "打开文件夹")) { NSWorkspace.shared.open(o.folder) })
         }
-        panel.showCard(text, pill: together ? String(localized: "好了 ✓") : String(localized: "做完了 ✓"), kind: .done, actions: actions, close: true)
+        let pill: String
+        if checkingScore {
+            pill = String(localized: "自己检查中…")
+        } else {
+            switch resultReport?.outcome {
+            case .complete?: pill = together ? String(localized: "好了 ✓") : String(localized: "做完了 ✓")
+            case .partial?: pill = String(localized: "还没做完")
+            case .stopped?: pill = String(localized: "已结束")
+            default: pill = String(localized: "任务结果")
+            }
+        }
+        if !checkingScore { panel.working = false }
+        panel.showCard(text, pill: pill, kind: .info, actions: actions, close: true, terminal: true)
+        if !checkingScore, let report = resultReport, !reportRendered {
+            reportRendered = true
+            speakReport(report)
+        }
     }
 
     /// 按下结果卡后，才把刚生成的 PPTX 交给已安装的 Keynote。系统默认打开方式、原文件和其他窗口不变；不执行脚本。
@@ -2696,7 +2771,12 @@ final class ScreenGuide: NSObject {
             run.lastLocal = nil
         }
         // 照着做法做：整个做法（参数填好）、下一步是第几步，接在目标后面给 AI 看
-        let goal = self.goal + (recipeRun.map { $0.recipe.forAI($0.values, next: $0.pointer) } ?? "")
+        let keynoteGuidance = history.isEmpty && taskWindow.map(AX.isKeynote) == true
+            ? "\nKeynote: use an exact, visible accessibility target_id for a named control or slide object. Do not select the whole canvas, resize, or guess "
+                + "another position or nested menu for the same object. If the requested new deck can be created as a separate editable presentation, "
+                + "prefer that over editing a canvas you cannot inspect. State plainly which slide edits are unfinished."
+            : ""
+        let goal = self.goal + (recipeRun.map { $0.recipe.forAI($0.values, next: $0.pointer) } ?? "") + keynoteGuidance
         let mode = Self.mode
         let screen = self.screen ?? Self.mouseScreen()
         let window = taskWindow
@@ -2996,7 +3076,15 @@ final class ScreenGuide: NSObject {
         current = nil
         clearPoint()
         buddy.state = .idle
-        panel.showMessage(text, kind: kind, next: kind == .info)
+        if kind == .error {
+            if let l = long, l.started, l.items.indices.contains(l.current) {
+                stopTask(reason: text, done: "", left: "", summary: "", impossible: false)
+            } else {
+                finish(text, outcome: .partial)
+            }
+        } else {
+            panel.showMessage(text, kind: kind, next: true)
+        }
     }
 
     // MARK: 圈：任务窗口在最前面时才画
@@ -3078,16 +3166,36 @@ final class ScreenGuide: NSObject {
         let number = step.scroll == nil ? stepNumber : 0     // 滚动不编号
         let kind = step.safeKind
         let typing = kind == .type && !step.text.isEmpty
+        let keynoteTask = Self.autoWanted && !Self.fakeActions && taskWindow.map(AX.isKeynote) == true
+        if keynoteTask {
+            resetKeynoteAttemptsIfNeeded()
+            if keynoteUnverified && step.done && step.target == nil && !typing && step.kind != .saveFile {
+                stopKeynotePrecision()
+                return
+            }
+            if kind == .key && step.key == "Cmd+A" {
+                retryKeynotePrecision(step, reason: "canvas-wide select all is not a precise Keynote action")
+                return
+            }
+            if keynoteUnverified && (kind == .key || kind == .type || kind == .drag) {
+                retryKeynotePrecision(step, reason: "Keynote object must be verified before the guide changes it")
+                return
+            }
+            if !step.done && step.target == nil && (kind == .open || kind == .change) {
+                retryKeynotePrecision(step, reason: "Keynote action has no identified target")
+                return
+            }
+        }
         // 刚才 AI 说做完了，这是核对的那一眼：AI 看过屏幕也说好了（不再指东西，或者指的还是刚点过的那个），就到此为止
         // （不再点一次，免得保存两次）。刚点的那下屏幕上什么都没变的、要改一个值的（填字、选一项、按键）：照常做
         if verifyingDone {
             verifyingDone = false
             let nothingChanged = history.last?.contains("nothing on the screen changed") == true
             let sameAsLast = step.target.flatMap { t in lastActedFrame.map { abs($0.midX - t.midX) < 12 && abs($0.midY - t.midY) < 12 } } ?? false
-            if step.done && (step.target == nil || (sameAsLast && !nothingChanged)) && step.kind != .ask && step.kind != .command
+            if (!keynoteTask || !keynoteUnverified) && step.done && (step.target == nil || (sameAsLast && !nothingChanged)) && step.kind != .ask && step.kind != .command
                 && step.kind != .key && kind != .sensitive && !typing && step.choose.isEmpty {
                 guideLog.notice("shown: checked on the screen, done")
-                finish(step.say.isEmpty || step.say == "…" ? String(localized: "好了 ✓") : step.say, seconds: 4)
+                finish(step.say.isEmpty || step.say == "…" ? String(localized: "好了 ✓") : step.say)
                 return
             }
         }
@@ -3181,19 +3289,7 @@ final class ScreenGuide: NSObject {
             guideLog.notice("shown: answer only")
             current = nil
             clearPoint()
-            if longItemDone(step.say) { return }
-            if Self.mode == .goal { result(step.say); return }
-            finished = true
-            finishedAt = Date()
-            stopUserRec(keep: true)
-            panel.setRun(canPause: false, step: 0, max: 0)
-            // 「一起做」这样做完（最后一步只说一句）：也自己检查一下，分数只记下来（Windows 0.5.2 这里没检查）；够分摆「存成技能」
-            if Self.autoWanted && !goal.isEmpty && !doneSays.isEmpty {
-                if togetherOffer(step.say, closeAfter: nil) { return }
-                scoreAndRecord(nil)
-            }
-            if pointOffer(step.say) { return }
-            panel.showMessage(step.say, kind: .done)
+            finish(step.say)
             return
         }
         // 自动：能直接打开那一页就直接打开，比一步步点快（这个不要辅助功能权限）
@@ -3307,7 +3403,20 @@ final class ScreenGuide: NSObject {
             default: break
             }
         }
-        panel.showStep(number: number, say: step.say, done: forced == true ? false : step.done, openURL: step.openURL,
+        let answer = forced != true && step.done && !Self.autoWanted && step.safeKind != .sensitive
+        let report = answer ? Self.taskReport(.answer, step.say) : nil
+        if let report {
+            // Keep the highlighted target visible while sharing the exact spoken summary above it.
+            finished = true
+            finishedAt = Date()
+            panel.setRun(canPause: false, step: 0, max: 0)
+            panel.showCard(report.text, pill: String(localized: "找到了 ✓"), actions: step.openURL.map { url in
+                [GuidePanel.CardAction(title: String(localized: "直接打开这一页")) { [weak self] in self?.open(url, follow: false) }]
+            } ?? [], close: true, terminal: true)
+            speakReport(report)
+            return
+        }
+        panel.showStep(number: number, say: step.say, done: false, openURL: step.openURL,
                        pointing: step.target != nil, note: join(extra, awayNote()), yours: yours)
     }
 
@@ -3332,6 +3441,106 @@ final class ScreenGuide: NSObject {
         return taskWindow.map { !WindowList.hiddenAt(it.center, of: $0.id) } ?? false
     }
 
+    private func resetKeynoteAttemptsIfNeeded() {
+        if keynoteGoal != goal || history.isEmpty {
+            keynoteGoal = goal
+            keynoteAttempts = KeynotePrecision.Attempts()
+            keynotePendingAX = nil
+            keynoteRetryUsed = false
+            keynoteUnverified = false
+        }
+    }
+
+    private func stopKeynotePrecision() {
+        current = nil
+        verifyingDone = false
+        dropQueued()
+        queuedItems = []
+        clearPoint()
+        buddy.state = .idle
+        panel.showMessage(String(localized: "Keynote：未确认这一步已完成。请选中准确的对象，再点「下一步」重新检查。"),
+                          kind: .info, next: true)
+    }
+
+    private func retryKeynotePrecision(_ step: GuideStep, reason: String) {
+        keynoteUnverified = true
+        if !keynoteRetryUsed && tryAnotherWay(step, reason,
+            "The Keynote action was not verified. Do not repeat the same control or coordinates, use Select All, resize the canvas, or open another nested menu as a guess. "
+                + "Use a different, exact visible accessibility target if it will help; otherwise report the unfinished work honestly. "
+                + "A requested new presentation can also be made as a separate editable PPTX without editing this document.") {
+            keynoteRetryUsed = true
+            return
+        }
+        keynoteRetryUsed = true
+        history.append(step.say + Self.otherWayLine("the Keynote target/action was not verified; no further click was attempted"))
+        stopKeynotePrecision()
+    }
+
+    private func performKeynoteClick(_ step: GuideStep, at p: NSPoint, in window: TaskWindow, changing: Bool) async -> Acted {
+        guard step.choose.isEmpty, !step.invalidTargetID, !Task.isCancelled, active, !paused, !ending, !moreWords
+        else { return Acted(did: .noWay, how: "Keynote needs an exact visible target, not a guessed menu path") }
+        let observed = lastItems
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        guard let hit = await AX.run({ AX.keynotePrepare(in: window, nominated: step.item, proposed: p,
+                                                        observed: observed, changing: changing) })
+        else { return Acted(did: .noWay, how: "Keynote target is ambiguous, stale or outside the active document") }
+        guard !Task.isCancelled, active, !paused, !ending, !moreWords, taskWindow == window
+        else { return Acted(did: .gone, how: "Keynote task changed") }
+        let preparationMs = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
+        let checkState = KeynotePrecision.requiresReadback(hit.route, role: hit.snapshot.role)
+        if checkState, await AX.run({ AX.keynoteObservedEffect(hit) }) {
+            guard !Task.isCancelled, active, !paused, !ending, !moreWords, taskWindow == window
+            else { return Acted(did: .gone, how: "Keynote task changed during readback") }
+            keynoteUnverified = false
+            guideLog.notice("Keynote precision: exact target already in requested state; no action sent")
+            return Acted(did: .done, how: "exact Keynote target already verified")
+        }
+        let stamp = KeynotePrecision.Attempt(pid: window.pid, window: window.id, target: hit.snapshot, evidence: hit.evidence)
+        guard keynoteAttempts.insert(stamp) else { return Acted(did: .noWay, how: "same Keynote target and state already attempted") }
+        await buddy.fly(to: hit.point, tap: false)
+        guard !Task.isCancelled, active, !paused, !ending, !moreWords, taskWindow == window
+        else { return Acted(did: .gone, how: "Keynote task changed") }
+        let delivered: Bool
+        if hit.route == .pairedClick {
+            delivered = await AX.postClick(at: hit.point, window: window, checking: { AX.keynoteStillValid(hit, changing: changing) })
+            guard delivered else { return Acted(did: .gone, how: "precise Keynote click no longer safe") }
+        } else {
+            let permit = KeynotePrecision.Permit()
+            let error = await withTaskCancellationHandler(operation: {
+                await AX.run { AX.keynotePerform(hit, changing: changing, permit: permit) }
+            }, onCancel: { permit.cancel() })
+            delivered = error == .success
+            guard delivered else { return Acted(did: .noWay, how: "Keynote did not confirm the exact AX action") }
+        }
+        var readback = false
+        if checkState {
+            for delay in [0, 90_000_000, 180_000_000] as [UInt64] {
+                if delay != 0 { try? await Task.sleep(nanoseconds: delay) }
+                guard !Task.isCancelled, active, !paused, !ending, !moreWords, taskWindow == window
+                else { return Acted(did: .gone, how: "Keynote task changed during readback") }
+                if await AX.run({ AX.keynoteObservedEffect(hit) }) { readback = true; break }
+            }
+        }
+        let effect = KeynotePrecision.confirmed(hit.route, role: hit.snapshot.role, dispatched: delivered, observed: readback)
+        let totalMs = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
+        guideLog.notice("Keynote precision: route \(hit.route.rawValue, privacy: .public), preflight \(preparationMs, privacy: .public) ms, total \(totalMs, privacy: .public) ms, exact selection/focus observed \(readback, privacy: .public)")
+        // Delivery is not a selection. Don't advance if required readback was missing.
+        guard effect else { return Acted(did: .noWay, how: "Keynote selection or focus was not observed") }
+        if checkState {
+            keynoteUnverified = false
+            keynoteRetryUsed = false
+            keynoteAttempts.forgetConfirmed(stamp)
+        } else {
+            // An accepted button/menu action has no local selection postcondition.
+            // Keep its stamp unless the subsequent screen observation shows progress.
+            keynotePendingAX = stamp
+        }
+        guard !Task.isCancelled, active, !paused, !ending, !moreWords, taskWindow == window
+        else { return Acted(did: .gone, how: "Keynote task changed after the action") }
+        Ripple.show(at: hit.point)
+        return Acted(did: .done, how: checkState ? "exact Keynote selection/focus verified" : "exact Keynote AX action accepted")
+    }
+
     /// 带路的一步：先让你看清圈住的地方（在前面时），小圆点飞过去「点」一下（光标不动），叫那个控件自己做
     private func autoOpen(_ step: GuideStep, at target: NSRect) {
         task?.cancel()
@@ -3340,17 +3549,19 @@ final class ScreenGuide: NSObject {
             try? await Task.sleep(nanoseconds: self.beforeAct(800_000_000, 250_000_000))
             guard !Task.isCancelled, self.active else { return }
             let front = self.taskInFront()
+            let initialWindow = self.taskWindow
+            let precision = !Self.fakeActions && initialWindow.map(AX.isKeynote) == true
             let p = NSPoint(x: target.midX, y: target.midY)
-            if front || self.seenOutside(step) { await self.buddy.fly(to: p) }
+            if !precision && (front || self.seenOutside(step)) { await self.buddy.fly(to: p) }
             guard !Task.isCancelled, self.active else { return }
             self.clearPoint()
-            let window = self.taskWindow
+            let window = precision ? initialWindow : self.taskWindow
             let element = step.item?.element
             let label = element == nil ? step.targetText : nil
-            guard await self.stillFresh(step) else { return }
+            if !precision { guard await self.stillFresh(step) else { return } }
             // 试验（--ext）：AI 指的网页里的那一项（只给了位置的：那个位置上最小的那个能点的东西）。指的是一段字、它在一张不大的卡片
             // （网页里能点的一块）里：点那张卡片，扩展点卡片里的链接（和 0.9.16 点字的规则一样：名字那段字自己不接点击）
-            var webRef = step.item?.webRef ?? (step.item == nil ? self.webItem(at: target)?.webRef : nil)
+            var webRef = precision ? nil : step.item?.webRef ?? (step.item == nil ? self.webItem(at: target)?.webRef : nil)
             if let it = step.item, it.webRef != nil, !it.isControl, let card = self.webCard(around: it.center) {
                 webRef = card.webRef
                 guideLog.notice("auto open: text inside a card, the extension clicks the card (its link)")
@@ -3363,13 +3574,15 @@ final class ScreenGuide: NSObject {
             self.noteBeforeAction()
             self.startAction("open")
             // 上一下点的是同一块、屏幕没变（或者 AI 又让点同一块）：多半点在了空白处，这次点里面的链接、按钮或字（和 Windows 0.7.1 一样）
-            let inner = self.lastOpenBox.map { Self.overlaps($0, target) } == true && (self.noChangeRun > 0 || self.lastOpenSay == step.say)
+            let inner = !precision && self.lastOpenBox.map { Self.overlaps($0, target) } == true && (self.noChangeRun > 0 || self.lastOpenSay == step.say)
             if inner { guideLog.notice("auto open: the last click on this spot changed nothing; this time the link or text inside") }
             self.lastOpenBox = target
             self.lastOpenSay = step.say
             var acted: Acted
             if Self.fakeActions {
                 acted = await Self.fakeAct()
+            } else if precision, let window {
+                acted = await self.performKeynoteClick(step, at: p, in: window, changing: false)
             } else if let ref = webRef {
                 // 试验（--ext）：叫扩展点（一块地方点里面的链接、按钮；不动鼠标，窗口在后面也行）
                 acted = await Web.click(ref)
@@ -3383,9 +3596,13 @@ final class ScreenGuide: NSObject {
                 }
             }
             guideLog.notice("auto open: \(acted.did.rawValue, privacy: .public) (\(acted.how, privacy: .public))")
-            acted = await self.postIfNeeded(acted, at: acted.at ?? p, front: front)
+            if !precision { acted = await self.postIfNeeded(acted, at: acted.at ?? p, front: front) }
             self.doing = false
-            guard !Task.isCancelled, self.active else { return }
+            guard !Task.isCancelled, self.active, !precision || !self.paused && !self.ending && !self.moreWords else { return }
+            if precision && !acted.ok {
+                self.retryKeynotePrecision(step, reason: acted.how)
+                return
+            }
             if acted.did == .gone && self.goneRetries < 1 {
                 // 截图以后页面又变了，那个东西不在了：再看一眼
                 self.goneRetries += 1
@@ -3407,10 +3624,15 @@ final class ScreenGuide: NSObject {
             }
             self.current = nil
             self.lastActionAt = Date()
-            self.history.append(step.say + (acted.how == "ready" ? " (the guide will type into it in the next step)" : " (the guide clicked it)"))
+            self.history.append(step.say + (precision ? " (" + acted.how + ")" :
+                acted.how == "ready" ? " (the guide will type into it in the next step)" : " (the guide clicked it)"))
             self.doneSays.append(step.say)
             if acted.how != "ready" { self.didAct(step) }
-            if step.done { self.finishOrVerify(); return }
+            if step.done {
+                if precision && self.keynoteUnverified { self.stopKeynotePrecision() }
+                else { self.finishOrVerify() }
+                return
+            }
             if self.paused || self.ending { return }
             self.buddy.state = .thinking
             self.goingOn(String(localized: "好，看下一步…"))
@@ -3506,7 +3728,11 @@ final class ScreenGuide: NSObject {
         current = nil
         clearPoint()
         guard yes else {
-            finish(String(localized: "好，没改。"))
+            if let l = long, l.started, l.items.indices.contains(l.current) {
+                stopTask(reason: String(localized: "好，没改。"), done: "", left: "", summary: "", impossible: false)
+            } else {
+                finish(String(localized: "好，没改。"), outcome: .stopped)
+            }
             return
         }
         buddy.state = .thinking
@@ -3516,14 +3742,16 @@ final class ScreenGuide: NSObject {
         task = Task { @MainActor [weak self] in
             guard let self else { return }
             let front = self.taskInFront()
+            let initialWindow = self.taskWindow
+            let precision = !Self.fakeActions && initialWindow.map(AX.isKeynote) == true
             let p = NSPoint(x: t.midX, y: t.midY)
-            if front || self.seenOutside(step) { await self.buddy.fly(to: p) }
+            if !precision && (front || self.seenOutside(step)) { await self.buddy.fly(to: p) }
             guard !Task.isCancelled, self.active else { return }
-            let window = self.taskWindow
+            let window = precision ? initialWindow : self.taskWindow
             let element = step.item?.element
             let label = element == nil ? step.targetText : nil
             let choose = step.choose
-            guard await self.stillFresh(step) else { return }
+            if !precision { guard await self.stillFresh(step) else { return } }
             self.noteBeforeAction()
             self.startAction("change")
             defer { self.doing = false }
@@ -3531,6 +3759,8 @@ final class ScreenGuide: NSObject {
             var acted: Acted
             if Self.fakeActions {
                 acted = await Self.fakeAct()
+            } else if precision, let window {
+                acted = await self.performKeynoteClick(step, at: p, in: window, changing: true)
             } else if let ref = webRef {
                 // 试验（--ext）：叫扩展改（开关按现在的样子点一下；下拉菜单按字选）
                 acted = choose.isEmpty ? await Web.toggle(ref) : await Web.pick(ref, choose)
@@ -3540,8 +3770,13 @@ final class ScreenGuide: NSObject {
                 acted = await AX.run { AX.pick(at: p, in: window, front: front, choose: choose, element: element) }
             }
             guideLog.notice("change: \(acted.did.rawValue, privacy: .public) (\(acted.how, privacy: .public)), menu items: \(acted.items.count)")
-            if choose.isEmpty { acted = await self.postIfNeeded(acted, at: p, front: front) }
-            guard !Task.isCancelled, self.active else { return }
+            if !precision && choose.isEmpty { acted = await self.postIfNeeded(acted, at: p, front: front) }
+            guard !Task.isCancelled, self.active, !precision || !self.paused && !self.ending && !self.moreWords else { return }
+            if precision && !acted.ok {
+                self.doing = false
+                self.retryKeynotePrecision(step, reason: acted.how)
+                return
+            }
             guard acted.ok else {
                 // 菜单里没有这个字（「单程」写成了「One-way」这类）：把菜单里有的几项交给 AI，按菜单上的字再选一次
                 if acted.how == "choice not found" && !acted.items.isEmpty
@@ -3580,6 +3815,7 @@ final class ScreenGuide: NSObject {
             self.doneSays.append(step.say)
             self.didAct(step)
             if step.done {
+                if precision && self.keynoteUnverified { self.stopKeynotePrecision(); return }
                 if choose.isEmpty {
                     self.finishOrVerify()
                     return
@@ -4349,11 +4585,11 @@ final class ScreenGuide: NSObject {
         }
         if step.done {
             if !step.find.isEmpty {
-                finish(String(localized: "改好了 ✓ 已把「\(Self.clip(step.find))」改成「\(Self.clip(step.text))」"), seconds: 4)
+                finish(String(localized: "改好了 ✓ 已把「\(Self.clip(step.find))」改成「\(Self.clip(step.text))」"))
             } else if !label.isEmpty {
-                finish(String(localized: "改好了 ✓「\(label)」现在是「\(Self.clip(step.text))」"), seconds: 4)
+                finish(String(localized: "改好了 ✓「\(label)」现在是「\(Self.clip(step.text))」"))
             } else {
-                finish(String(localized: "填好了 ✓ 看一眼，没问题你自己按发送。"), seconds: 6)
+                finish(String(localized: "填好了 ✓ 看一眼，没问题你自己按发送。"))
             }
             return
         }
@@ -4455,6 +4691,10 @@ final class ScreenGuide: NSObject {
     private func noteLook(_ items: [ScreenItem]) {
         let controls = items.filter { $0.kind != "text (OCR)" }
         let sig = controls.isEmpty ? nil : AX.signature(controls)
+        if let attempt = keynotePendingAX {
+            if let sig, let lastSig, sig != lastSig { keynoteAttempts.forgetConfirmed(attempt) }
+            keynotePendingAX = nil
+        }
         if actedSinceLook, !history.isEmpty {
             var last = history[history.count - 1]
             if !expectNote.isEmpty { last += " (expected afterwards: \(expectNote))" }
@@ -4503,9 +4743,7 @@ final class ScreenGuide: NSObject {
     /// 问一次，第一行能用的动作一到就返回；后面的行接着收进 queued。一行能用的都没有：nil（走以前的路）
     private func liveNext(goal: String, history: [String], window: String, background: Bool, covered: Bool, shot: GuideShot,
                           texts: [FoundText], items: [ScreenItem], notes: String?) async throws -> GuideStep? {
-        let repeatBack = wantsHeard && bySpeech && Speaker.on
-        wantsHeard = false
-        let user = GuideBrain.userMessage(goal: goal + talkContext + (pointedStep >= 0 ? pointed?.line(shot: pointedStep == doneSays.count ? shot : nil, items: items) ?? "" : "") + (Asked.forAI.map { "\n(\($0))" } ?? "") + (repeatBack ? LiveSteps.repeatBack : ""), history: Array(history.suffix(20)), window: window, background: background, covered: covered,
+        let user = GuideBrain.userMessage(goal: goal + talkContext + (pointedStep >= 0 ? pointed?.line(shot: pointedStep == doneSays.count ? shot : nil, items: items) ?? "" : "") + (Asked.forAI.map { "\n(\($0))" } ?? ""), history: Array(history.suffix(20)), window: window, background: background, covered: covered,
                                           shot: shot, texts: texts, items: items, notes: notes)
         dropQueued()
         let id = liveID
@@ -4530,11 +4768,8 @@ final class ScreenGuide: NSObject {
                 var ended = false
                 do {
                     for try await line in stream {
-                        // 复述你的意思：念出来，不是动作
-                        if let said = LiveSteps.heard(line) {
-                            if repeatBack, let self, self.liveID == id { self.say(said, .ack) }
-                            continue
-                        }
+                        // Older providers may still echo the goal. It is neither narration nor an action.
+                        if LiveSteps.heard(line) != nil { continue }
                         guard !ended, let o = LiveSteps.expand(line) else { continue }
                         count += 1
                         ended = LiveSteps.endsBatch(o) || count >= LiveSteps.maxLines
@@ -4625,9 +4860,19 @@ final class ScreenGuide: NSObject {
                 return GuideBrain.parse(j, shot: shot, texts: texts, items: items, app: app)
             }
             guard let old = queuedItems.first(where: { $0.id == tid }) else { dropQueued(); return nil }
-            func moved(_ a: ScreenItem) -> CGFloat { abs(a.frame.minX - old.frame.minX) + abs(a.frame.minY - old.frame.minY) }
-            guard let now = items.filter({ $0.kind == old.kind && $0.name == old.name }).min(by: { moved($0) < moved($1) }),
-                  moved(now) <= 40 else { dropQueued(); return nil }
+            let now: ScreenItem
+            if taskWindow.map(AX.isKeynote) == true {
+                // An earlier batch's ID is not a license to select a nearby object
+                // with the same name. Require the identical observed AX object.
+                let exact = items.filter { AX.keynoteSameQueuedTarget(old, $0) }
+                guard exact.count == 1 else { dropQueued(); return nil }
+                now = exact[0]
+            } else {
+                func moved(_ a: ScreenItem) -> CGFloat { abs(a.frame.minX - old.frame.minX) + abs(a.frame.minY - old.frame.minY) }
+                guard let nearest = items.filter({ $0.kind == old.kind && $0.name == old.name }).min(by: { moved($0) < moved($1) }),
+                      moved(nearest) <= 40 else { dropQueued(); return nil }
+                now = nearest
+            }
             var o = j
             o["target_id"] = now.id
             for k in ["x", "y", "to_id", "to_x", "to_y", "progress"] { o[k] = -1 }
@@ -4679,10 +4924,10 @@ final class ScreenGuide: NSObject {
 
     /// AI 说这一步做完就好了：「一起做」「帮我做」先再看一眼屏幕核对（每个任务一次：存上了没有、值对不对）；
     /// 核对过的、读不到控件单子的直接说好了
-    private func finishOrVerify(_ text: String = String(localized: "好了 ✓"), seconds: Double = 1.8) {
-        guard Self.autoWanted, !verifiedDone, !lastItems.isEmpty else { finish(text, seconds: seconds); return }
+    private func finishOrVerify(_ text: String = String(localized: "好了 ✓")) {
         // 暂停了、按了结束：不再核对（继续时会重新看一眼）
         if paused || ending { return }
+        guard Self.autoWanted, !verifiedDone, !lastItems.isEmpty else { finish(text); return }
         verifiedDone = true
         verifyingDone = true
         if !history.isEmpty {
@@ -4756,44 +5001,14 @@ final class ScreenGuide: NSObject {
         }
     }
 
-    private func finish(_ text: String = String(localized: "好了 ✓"), seconds: Double = 1.8) {
+    private func finish(_ text: String = String(localized: "好了 ✓"), outcome: TaskReport.Outcome? = nil, overview: String? = nil) {
+        guard active, !goal.isEmpty, !finished, !ending, !paused else { return }
         current = nil
         clearPoint()
         buddy.state = .idle
-        // 长任务：这一条做好了，接着做下一条（最后一条做完 finishLong 再来这里）
-        if longItemDone(text) { return }
-        if Self.mode == .goal { result(text); return }
-        if moreWords { lookAgain(); return }
-        finished = true
-        finishedAt = Date()
-        stopUserRec(keep: true)
-        panel.setRun(canPause: false, step: 0, max: 0)
-        // 「一起做」做完：也自己检查一下（分数只记下来，不挡你）；做了两步以上的等检查完，够分就摆「存成技能」（不够照旧过一会儿自己关）
-        if Self.autoWanted && !goal.isEmpty && !doneSays.isEmpty {
-            if togetherOffer(text, closeAfter: seconds) { return }
-            scoreAndRecord(nil)
-        }
-        // 「指给我看」做完、你跟着做了两步以上：也能「存成技能」
-        if pointOffer(text) { return }
-        panel.showMessage(text, kind: .done)
-        // 用嘴说的：不自己关，接着等你的下一句
-        if bySpeech && talk.on { return }
-        later(seconds) { [weak self] in self?.end() }
-    }
-
-    /// 「一起做」做完、做了两步以上：摆「好了 ✓ 自己检查中…」，检查完够分（或者检查不了）就摆「存成技能」
-    private var togetherCloseAfter: Double?
-    private func togetherOffer(_ text: String, closeAfter: Double?) -> Bool {
-        guard Self.offerRecipes, Self.mode == .together, recordedSteps >= 2, recipeRun == nil else { return false }
-        resultShown = text
-        scoreLine = ""
-        canSaveRecipe = false
-        checkingScore = true
-        togetherWaiting = true
-        togetherCloseAfter = closeAfter
-        showResultCard(together: true)
-        scoreAndRecord(nil)
-        return true
+        // A checklist item, pause or checkpoint is not the end of the whole task.
+        if outcome == nil && longItemDone(text) { return }
+        result(text, outcome: outcome, overview: overview, together: Self.mode != .goal)
     }
 
     /// 自动做要「辅助功能」权限：第一次弹系统的提示，提问框里也说一声；你打开以后马上接着自动走
@@ -4881,7 +5096,7 @@ final class ScreenGuide: NSObject {
             return (texts, GuideBrain.itemsInShot(web, shot: shot))
         }
         var axItems: [ScreenItem] = []
-        if read, let w = window { axItems = await AX.run { AX.readItems(in: w) } }
+        if read, let w = window { axItems = await AX.run { AX.readItems(in: w, includeKeynoteObjects: true) } }
         // 窗口外面的：右上角的图标、点开的控制中心……（只在动手做的时候；只给一个窗口看的开发测试里不要）
         let said = shared.goalShown
         let outside: [ScreenItem] = read && autoWanted && (ScreenShot.onlyWindow == nil || SystemBar.inTest)
@@ -5405,7 +5620,8 @@ final class ScreenGuide: NSObject {
     private func finishLong() {
         guard let l = long else { return }
         let skipped = l.items.filter(\.skipped).count
-        var text = String(localized: "长任务做完了：\(l.doneCount) 条做好") + (skipped > 0 ? String(localized: "，跳过 \(skipped) 条") : "")
+        let overview = Self.reportLabel("清单：记录完成 %lld 条，跳过 %lld 条。", Int64(l.doneCount), Int64(skipped))
+        var text = skipped > 0 ? overview : String(localized: "长任务做完了：\(l.doneCount) 条做好")
         for (i, it) in l.items.enumerated() {
             text += "\n\(it.done ? "✓" : "–") \(i + 1). \(it.action)" + (it.result.isEmpty ? "" : " → \(it.result)")
         }
@@ -5415,7 +5631,7 @@ final class ScreenGuide: NSObject {
         LongTaskState.clear()
         long = nil
         guideLog.notice("long task: all items finished")
-        finish(text, seconds: 6)
+        finish(text, outcome: skipped > 0 ? .partial : nil, overview: overview)
     }
 
     /// 这一条卡住了：只停这一条。换个办法 / 再试一次 / 跳过这条
@@ -5458,9 +5674,9 @@ final class ScreenGuide: NSObject {
         panel.showCard(text, pill: String(localized: "长任务 · 还没做完"), actions: [
             GuidePanel.CardAction(title: String(localized: "接着做"), primary: true) { [weak self] in self?.resumeLongPressed(l) },
             GuidePanel.CardAction(title: String(localized: "不要了")) { [weak self] in
-                LongTaskState.clear()
-                guideLog.notice("long task: the user dropped the saved one")
-                self?.panel.showMessage(String(localized: "好，上次的长任务不要了。"), kind: .info)
+                guard let self else { return }
+                self.long = l
+                self.endPressed()
             },
         ])
         guideLog.notice("the saved long task is still there: item \(k) of \(l.items.count)")
@@ -5618,17 +5834,11 @@ final class ScreenGuide: NSObject {
         rec.save(rec.end.isEmpty ? "user-ended" : rec.end)
     }
 
-    /// 做完了：再看一眼屏幕，问 AI「真的做完了吗」。resultText 不是 nil（帮我做）：分数接在结果后面给你看
-    private func scoreAndRecord(_ resultText: String?) {
+    /// Task audit returns once; late scores may extend the details, not the spoken summary.
+    private func scoreAndRecord() {
         guard let rec = record, !rec.saved else {
-            // 记录已经存过了（不再检查）：结果上不留「自己检查中…」
-            checkingScore = false
-            if resultText != nil && finished { showResultCard() }
-            if togetherWaiting {
-                togetherWaiting = false
-                panel.showMessage(resultShown, kind: .done)
-                if let t = togetherCloseAfter { later(t) { [weak self] in self?.end() } }
-            }
+            resolveReportCheck(nil)
+            if finished { showResultCard() }
             return
         }
         if history.count > historyAtStep, let last = history.last { rec.observe(last) }
@@ -5638,6 +5848,7 @@ final class ScreenGuide: NSObject {
         let spot = lookSpot()
         let goal = self.goal
         let history = self.history
+        let preference = resultReport?.outcome ?? .complete
         let run = recipeRun
         run?.failed = ""
         let outs = outputs
@@ -5656,7 +5867,7 @@ final class ScreenGuide: NSObject {
                 rec.missing = score.missing
                 scored = score
                 guideLog.notice("self-check: \(score.score)")
-                if resultText != nil, let self, self.active, self.record === rec, self.finished {
+                if let self, self.active, self.record === rec, self.finished {
                     var missing = score.missing
                     while missing.hasSuffix("。") { missing.removeLast() }
                     self.scoreLine = score.score >= 70 || score.missing.isEmpty
@@ -5668,37 +5879,29 @@ final class ScreenGuide: NSObject {
             }
             // 结果卡片：分数摆上去；做了 2 步以上、够分（检查不了也算，和 Windows 一样）的能「存成技能」
             if let self, self.active, self.record === rec, self.finished {
-                self.checkingScore = false
+                self.resolveReportCheck(scored)
                 let s = scored?.score ?? -1
                 self.canSaveRecipe = Self.offerRecipes && run == nil && self.recordedSteps >= 2 && (s >= 70 || s < 0)
-                if resultText != nil {
-                    self.showResultCard()
-                } else if self.togetherWaiting {
-                    self.togetherWaiting = false
-                    if self.canSaveRecipe {
-                        self.showResultCard(together: true)
-                    } else {
-                        self.panel.showMessage(self.resultShown, kind: .done)
-                        if let t = self.togetherCloseAfter { self.later(t) { [weak self] in self?.end() } }
-                    }
-                }
+                self.showResultCard()
             }
             // 照着做法做的这一次：运行记录.md 记一行（下载的文件抄完再记）；定时跑的连着 3 次没做成，那个定时先停下
+            let taskOutcome = TaskReport.afterCheck(preference, score: scored?.score, missing: scored?.missing ?? "")
             if let run, !run.finished {
                 _ = await collect?.value
-                let ok = scored.map { $0.score >= 70 } ?? true
-                let stopped = self?.closeRecipe(run, outputs: outs, result: String(localized: "做完了"), score: scored?.score ?? -1, ok: ok) ?? false
+                let ok = taskOutcome == .complete || taskOutcome == .answer
+                let summary = ok ? String(localized: "做完了") : String(localized: "还没做完")
+                let stopped = self?.closeRecipe(run, outputs: outs, result: summary, score: scored?.score ?? -1, ok: ok) ?? false
                 if stopped, let self, self.active, self.record === rec, self.finished {
                     self.scoreLine += "\n\n" + String(localized: "这个定时任务连着 3 次没做成，先停下了：在「我的技能」里可以恢复定时任务。")
                     self.showResultCard()
                 }
             }
             rec.pending = false
-            rec.save("done")
+            rec.save(taskOutcome == .complete || taskOutcome == .answer ? "done" : "partial")
             Self.onScoredForTest?(rec)
             guard ReviewCards.devMode, rec.score >= 0, rec.score < 70, let self else { return }
             let name = await self.writeCard(rec, history: history, spot: spot)
-            if resultText != nil, self.active, self.record === rec, self.finished, let name {
+            if !self.resultTogether, self.active, self.record === rec, self.finished, let name {
                 self.scoreLine += "\n\n" + String(localized: "（开发模式）分数低，改进建议已记下，等你审核（\(name)）。")
                 self.showResultCard()
             }
@@ -6033,6 +6236,15 @@ final class ScreenGuide: NSObject {
     /// 只有一个：离存的时候的位置不太远（横竖加起来窗口的 0.6 以内）；好几个：挑最近的，而且要很近（0.12 以内），不然不猜（交给 AI）。
     /// 存的时候不知道位置、或者现在不知道窗口在哪：只有一个才算
     private func recipeMatch(_ rs: RecipeStep, name: String, items: [ScreenItem]) -> ScreenItem? {
+        if taskWindow.map(AX.isKeynote) == true {
+            let title = KeynotePrecision.normalize(name)
+            guard !title.isEmpty else { return nil }
+            let exact = items.filter { it in
+                AX.keynoteSnapshot(it) != nil && KeynotePrecision.normalize(it.name) == title
+                    && (rs.targetKind.isEmpty || it.kind == rs.targetKind || Self.windowsKinds[rs.targetKind]?.contains(it.kind) == true)
+            }
+            return exact.count == 1 ? exact[0] : nil
+        }
         let win = taskWindow.flatMap { WindowList.frame($0.id) }
         return Self.recipeMatch(rs, name: name, items: items, window: win)
     }
@@ -6540,18 +6752,6 @@ final class ScreenGuide: NSObject {
         return all.sorted { $0.at != $1.at ? $0.at < $1.at : $0.n < $1.n }.map(\.step)
     }
 
-    /// 「指给我看」做完、你跟着做了两步以上：也摆「存成技能」（不检查分数，和 Windows 0.6.3 一样）
-    private func pointOffer(_ text: String) -> Bool {
-        guard Self.offerRecipes, Self.mode == .point, !goal.isEmpty, recipeRun == nil, recordedSteps >= 2 else { return false }
-        resultShown = text
-        scoreLine = ""
-        checkingScore = false
-        canSaveRecipe = true
-        showResultCard(together: true)
-        guideLog.notice("point: done, can save as a recipe")
-        return true
-    }
-
     /// 勾选框现在是开是关（屏幕单子上的状态「on, selected」）；看不出来：nil
     static func toggleState(_ state: String) -> String? {
         let parts = state.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -7037,6 +7237,7 @@ struct GuideStep {
     var key = ""              // 按键这一步：哪个键（Return、Shift+Tab、Cmd+S）
     var expect = ""           // AI 说做完这一步屏幕上应该看到什么：下次看屏幕时写进 history，好对一对
     var item: ScreenItem?     // AI 指的是单子里的哪一项：有辅助功能元素的按它本身做（不靠位置再找一遍）
+    var invalidTargetID = false // an explicit unresolved ID must not silently become a guessed Keynote coordinate
     var dragTo: NSRect?       // 拖动这一步：拖到哪（全局坐标）
     var dragToName = ""
     var progress = -1         // AI 估的：做完这一步，整件事做了百分之几（-1：说不准）
@@ -12697,5 +12898,143 @@ extension ScreenGuide {
                              "PASS finalized speech text -> native Inkscape photo copy. Acoustic input not tested.")
             return true
         } catch { print("FAIL: " + error.localizedDescription); return false }
+    }
+}
+
+
+// An isolated native fixture: the AppKit panel and speech queue are real, but utterances,
+// actions, screenshots and scoring are synthetic. No mic, account, model, or real document.
+extension ScreenGuide {
+    @MainActor static func taskReportTest(render path: String?) async -> Bool {
+        guard NSScreen.main != nil else { print("FAIL: no native AppKit display"); return false }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("typefly-report-test-\(UUID().uuidString)")
+        GuideData.folderOverride = dir
+        let window = NSWindow(contentRect: NSRect(x: 180, y: 180, width: 520, height: 340),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        let windowID = CGWindowID(window.windowNumber)
+        guard WindowList.pid(of: windowID) == getpid(),
+              let ctx = CGContext(data: nil, width: 520, height: 340, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let fake = ctx.makeImage() else {
+            print("FAIL: owned fixture window was not available")
+            return false
+        }
+        let g = ScreenGuide.shared
+        ScreenShot.onlyWindow = windowID
+        ScreenShot.fake = GuideShot(image: fake, screenFrame: window.frame, aiImage: Data(), aiSize: CGSize(width: 520, height: 340), scale: 1)
+        HostAI.blockedForTest = true
+        GuidePanel.invisibleForTest = true
+        GuidePanel.quiet = true
+        Self.forceFront = false
+        Self.fakeActions = true
+        Self.autoVoice = false
+        Self.offerRecipes = false
+        PanelPrefs.testStore = [:]
+        Speaker.silentForTest = true
+        Speaker.enabledForTest = true
+        defer {
+            g.end()
+            window.orderOut(nil)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        var failures = 0
+        func check(_ pass: Bool, _ description: String) {
+            if !pass { failures += 1 }
+            print("\(pass ? "PASS" : "FAIL"): \(description)")
+        }
+        func wait(_ condition: () -> Bool) async -> Bool {
+            for _ in 0..<100 {
+                if condition() { return true }
+                try? await Task.sleep(nanoseconds: 30_000_000)
+            }
+            return condition()
+        }
+        func fixture(voice: Bool) {
+            g.end()
+            ScreenGuide.modeOverride = .goal
+            g.start(quiet: true)
+            g.goal = "Modify only this synthetic page"
+            g.goalShown = g.goal
+            g.panel.asked = true
+            g.bySpeech = voice
+            g.reportVoice = TaskReportVoice()
+            Speaker.saidForTest = []
+        }
+        fixture(voice: true)
+        g.panel.showAuto(number: 1, text: "Open step")
+        g.panel.showScroll(say: "Scroll step", dir: .down, auto: true, pointing: true)
+        g.panel.showAuto(number: 2, text: "Set value step")
+        g.panel.showConfirm(number: 3, question: "Safety confirmation")
+        check(Speaker.saidForTest.isEmpty && g.panel.currentMessage.contains("Safety confirmation")
+              && g.panel.stateLine.contains("]"), "silent progress; explicit safety confirmation stays visible and actionable")
+        g.panel.showQuestion(number: 3, question: "Which color?", options: ["Blue"])
+        check(Speaker.saidForTest.count == 1 && Speaker.saidForTest[0].contains("Which color?")
+              && g.panel.currentMessage.contains("Which color?"), "a necessary clarification remains visible and spoken")
+        Speaker.shared.stop()
+        Speaker.saidForTest = []
+        g.doneSays = ["Applied blue"]
+        g.record = TaskRecord()
+        GuideScorer.fakeForTest = .some(TaskScore(score: 96, reason: "Matched fixture", missing: ""))
+        g.result("Blue was applied.")
+        check(g.checkingScore && Speaker.saidForTest.isEmpty && g.panel.resultStyleForTest,
+              "black result card appears while audit is pending; no premature speech")
+        let audited = await wait { !g.checkingScore }
+        let completed = Self.taskReport(.complete, "Blue was applied.").text
+        check(audited && g.panel.resultTextForTest.hasPrefix(completed) && Speaker.saidForTest == [completed],
+              "audited completion appears and exactly matches the one spoken summary")
+        g.showResultCard()
+        g.showResultCard()
+        check(Speaker.saidForTest == [completed], "post-completion redraws never speak again")
+        if let path { LongTaskTest.render(g.panel, to: path) }
+
+        fixture(voice: true)
+        g.doneSays = ["Sent click only"]
+        g.record = TaskRecord()
+        GuideScorer.fakeForTest = .some(TaskScore(score: 57, reason: "No saved indicator", missing: "The document was not saved."))
+        g.result("The document looks good.")
+        let auditedPartial = await wait { !g.checkingScore }
+        let partial = Self.taskReport(.partial, "The document was not saved.").text
+        check(auditedPartial && g.panel.resultTextForTest.hasPrefix(partial) && Speaker.saidForTest == [partial]
+              && g.panel.currentMessage.contains(String(localized: "操作记录（不等于已核实的改动）：")), "partial instead of success for an unverified click")
+
+        fixture(voice: true)
+        g.doneSays = ["Pending audit"]
+        g.record = TaskRecord()
+        GuideScorer.fakeForTest = .some(TaskScore(score: 98, reason: "Late readback", missing: ""))
+        g.result("Result under review.")
+        g.resolveReportCheck(nil)  // trigger the same fallback as the bounded timer
+        g.showResultCard()
+        let timeout = Self.taskReport(.partial, Self.reportLabel("请查看下方结果，核对还有什么没做完。")).text
+        let late = await wait { !g.scoreLine.isEmpty }
+        check(late && g.panel.resultTextForTest.hasPrefix(timeout) && Speaker.saidForTest == [timeout], "late audit adds detail without changing or repeating the report")
+
+        fixture(voice: true)
+        g.panel.showBusy("Working")
+        g.doneSays = ["Attempted click, not verified"]
+        g.panel.onPause?()
+        check(g.paused && Speaker.saidForTest.isEmpty, "pause is resumable, not a terminal report")
+        g.panel.onEnd?()
+        let stopped = Self.taskReport(.stopped, "").text
+        check(g.panel.resultStyleForTest && g.panel.resultTextForTest.hasPrefix(stopped) && Speaker.saidForTest == [stopped],
+              "explicit stop has one matching non-success report")
+        g.panel.appendEnded("Optional detail")
+        check(Speaker.saidForTest == [stopped], "stopped report is not repeated on an appended note")
+
+        fixture(voice: false)
+        g.result("Typed result.")
+        check(g.panel.resultStyleForTest && g.panel.resultTextForTest.hasPrefix("Typed result.") && Speaker.saidForTest.isEmpty,
+              "text input stays silent but still gets a readable card")
+        fixture(voice: true)
+        Speaker.enabledForTest = false
+        g.result("Muted result.")
+        check(g.panel.resultStyleForTest && g.panel.resultTextForTest.hasPrefix("Muted result.") && Speaker.saidForTest.isEmpty,
+              "muted voice still gets a readable card")
+        print(failures == 0 ? "TASK REPORT UI: ALL PASSED" : "TASK REPORT UI: \(failures) FAILED")
+        return failures == 0
     }
 }

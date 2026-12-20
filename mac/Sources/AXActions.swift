@@ -1434,7 +1434,7 @@ enum AX {
     // MARK: 送事件给那个 App（光标不动）
 
     /// 往那个 App 送一下点击（按下、松开）：只送给它，光标不动，别的窗口收不到
-    static func postClick(at p: NSPoint, window: TaskWindow) async -> Bool {
+    static func postClick(at p: NSPoint, window: TaskWindow, checking: () -> Bool = { true }) async -> Bool {
         guard p.x.isFinite, p.y.isFinite else { return false }
         let q = cg(p)
         func event(_ type: CGEventType) -> CGEvent? {
@@ -1448,6 +1448,7 @@ enum AX {
         return await ScopedClickPair.send(down: event(.leftMouseDown), up: event(.leftMouseUp), isCurrent: {
             AutoClick.allowed && window.pid != getpid()
                 && WindowList.postedClickTarget(window.id)?.accepts(p, window: window.id, owner: window.pid) == true
+                && checking()
         }, hold: {
             try? await Task.sleep(nanoseconds: 70_000_000)
         }, post: { event in

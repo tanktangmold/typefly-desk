@@ -4,7 +4,7 @@ import AppKit
 // MARK: - 语音对话（0.12.0）：说完一停就去做，不用按回车；向导也开口说话；做的过程中麦克风一直开着，能插话、能喊停
 //
 // 以前是「说完按回车」，做起来以后就听不见你了。现在从打开到做完是一段对话：
-// 你说一句 → 停一下 → 它说「好的」，再复述你要什么 → 边做边说现在在做哪一步 → 说做完了，接着等你的下一句。
+// 你说一句 → 停一下 → 向导安静做事，只读需要回答的问题和最后的结果；你可以随时打断。
 // 说话用系统自带的声音（AVSpeechSynthesizer，选哪个见 Voices），在本机合成，不联网，不改音调和语速。打字问的：不开口，也不开麦克风。
 // 它自己说的话会从扬声器传回麦克风：和刚说过的话对一对（Echo），是自己的话就不当成你说的。
 
@@ -12,14 +12,15 @@ import AppKit
 
 final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     static let shared = Speaker()
-    enum Kind { case ack, step, important }
+    enum Kind { case ack, step, important, report }
 
     /// 语音回复开着没有（提问框里的小喇叭）
     static var on: Bool {
-        get { UserDefaults.standard.object(forKey: "voiceReply") as? Bool ?? true }
+        get { enabledForTest ?? (UserDefaults.standard.object(forKey: "voiceReply") as? Bool ?? true) }
         set { UserDefaults.standard.set(newValue, forKey: "voiceReply"); if !newValue { shared.stop() } }
     }
     /// 测试用：不出声，只记下说了什么（按字数算要说多久）
+    static var enabledForTest: Bool?
     static var silentForTest = false
     static var saidForTest: [String] = []
     static var onSayForTest: ((String) -> Void)?
@@ -48,7 +49,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     private let synth = AVSpeechSynthesizer()
     private var now: (text: String, kind: Kind)?
     /// 排着的：一句重要的、一句步骤（新的一步来了就换掉旧的，不念过时的）
-    private var nextImportant: [String] = []
+    private var nextImportant: [(text: String, kind: Kind)] = []
     private var nextStep: String?
     /// 最近说过的（对回声用）：说完 3 秒后就不算了
     private var recent: [(text: String, until: Date)] = []
@@ -72,16 +73,16 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     func say(_ text: String, _ kind: Kind) {
         guard Self.on else { return }
-        let s = Self.spoken(text, kind)
+        let s = kind == .report ? text : Self.spoken(text, kind)
         // 「…」这种没有字的不念
         guard s.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }), s != now?.text else { return }
         switch kind {
         case .step: nextStep = s
-        case .ack: nextStep = nil; nextImportant.append(s)
-        case .important:
+        case .ack: nextStep = nil; nextImportant.append((s, kind))
+        case .important, .report:
             // 重要的（问你、做完了、要你来）：正在念步骤就念到这个词为止，先说重要的
             nextStep = nil
-            nextImportant.append(s)
+            nextImportant.append((s, kind))
             if now?.kind == .step { cut(.word) }
         }
         pump()
@@ -105,7 +106,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     private func pump() {
         guard now == nil else { return }
         let text: String, kind: Kind
-        if !nextImportant.isEmpty { text = nextImportant.removeFirst(); kind = .important }
+        if !nextImportant.isEmpty { (text, kind) = nextImportant.removeFirst() }
         else if let s = nextStep { nextStep = nil; text = s; kind = .step }
         else { return }
         now = (text, kind)
@@ -121,7 +122,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
             return
         }
         // 0.18.1：整句用你说话的语言的声音；外文按钮名不念（见 UserLanguage）
-        let u = AVSpeechUtterance(string: sampling == nil ? UserLanguage.speakable(text) : text)
+        let u = AVSpeechUtterance(string: sampling == nil && kind != .report ? UserLanguage.speakable(text) : text)
         u.voice = sampling.flatMap { Voices.voice(for: $0) } ?? Voices.voice(for: UserLanguage.current)
         sampling = nil
         if let v = Self.volumeForTest { u.volume = v }
@@ -152,7 +153,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         Voices.reload()
         guard Self.on else { return }
         sampling = language
-        nextImportant.append(Voices.sample(language: language))
+        nextImportant.append((Voices.sample(language: language), .important))
         pump()
     }
     /// 常说的短句

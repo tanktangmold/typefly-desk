@@ -49,8 +49,8 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     var quietRun = false
     /// 点了麦克风
     var onMic: (() -> Void)?
-    /// 摆出来的话也念给你听（语音对话时）
-    var onSay: ((String, Speaker.Kind) -> Void)?
+    /// 真正需要回答的澄清问题。普通步骤只显示，不打断用户。
+    var onVoiceQuestion: ((String) -> Void)?
     /// 「打字」这一步：「填进去」「复制」
     var onFill: (() -> Void)?
     var onCopy: (() -> Void)?
@@ -221,6 +221,8 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     private var fullKind = Kind.info
     private var fullHeadline: String?
     private var showAll = false
+    var resultTextForTest: String { message.stringValue }
+    var resultStyleForTest: Bool { body.terminal && message.textColor == NSColor.white && message.font?.pointSize == 16 }
     /// 字比这一块高：在滚
     private(set) var messageScrolls = false
     // 主要的按钮（改、填进去、运行、开始、继续做……）是蓝底白字；别的是灰底的圆角按钮（和 Windows 0.6.5 一样）
@@ -687,7 +689,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         canPause = false
         avoidRect = nil
         stylePause()
-        setMessage(text, kind: .info, busy: false, pill: String(localized: "已结束"))
+        setMessage(text, kind: .info, busy: false, pill: String(localized: "已结束"), terminal: true)
         if let why { setChoices([(nil, why)]) }
         show(open: nil, follow: false, restart: false, next: false, close: true)
         if collapsed || !isVisible { expand(byUser: false) }
@@ -695,7 +697,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
 
     /// 结束的小结上接一句（「改进建议已记下」）
     func appendEnded(_ line: String) {
-        setMessage(fullMessage + "\n\n" + line, kind: .info, busy: false, pill: String(localized: "已结束"))
+        setMessage(fullMessage + "\n\n" + line, kind: .info, busy: false, pill: String(localized: "已结束"), terminal: true)
         show(open: nil, follow: false, restart: false, next: false, close: true)
     }
 
@@ -853,6 +855,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
 
     /// focus：变成前台、光标放进框里（到时间的卡片不抢你正在用的窗口）
     func showAsking(on screen: NSScreen, mode: GuideMode, focus: Bool = true) {
+        body.terminal = false
         screenRef = screen
         avoidRect = nil
         paused = false
@@ -1029,7 +1032,6 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         setMessage(String(localized: "第 \(number) 步（自动）：\(text)"), kind: .info, busy: true,
                    pill: String(localized: "第 \(number) 步 · 自动在做"))
         show(open: nil, follow: false, restart: false, next: false)
-        onSay?(text, .step)
         Self.onAutoForTest?(stateLine)
     }
 
@@ -1046,7 +1048,6 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         if let note { text += "\n" + note }
         setMessage(text, kind: .info, busy: auto, pill: auto ? String(localized: "自动在滑") : String(localized: "等你滑一下"))
         show(open: nil, follow: false, restart: false, next: !auto)
-        onSay?(say, auto ? .step : .important)
     }
 
     /// 改设置前问你
@@ -1064,7 +1065,6 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         setMessage(msg, kind: .info, busy: false, pill: yours ? Self.yoursPill : String(localized: "第 \(number) 步 · 字写好了"),
                    headline: yours ? Self.yoursHeadline(number) : nil)
         setDraft(text, code: false)
-        onSay?(yours ? String(localized: "这一步要你自己来：\(say)") : say, .important)
         show(open: nil, follow: false, restart: false, next: true, fill: canFill, copy: true)
     }
 
@@ -1076,7 +1076,6 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         setMessage(msg, kind: .info, busy: false, pill: yours ? Self.yoursPill : String(localized: "第 \(number) 步 · 等你运行"),
                    headline: yours ? Self.yoursHeadline(number) : nil)
         setDraft(command, code: true)
-        onSay?(yours ? String(localized: "这一步要你自己来：\(say)") : say, .important)
         show(open: nil, follow: false, restart: false, next: true, copy: true, run: canRun)
     }
 
@@ -1122,7 +1121,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         startAnswering(anyOptions ? String(localized: "点上面的回答，或者在这里打字、直接说")
                                   : String(localized: "在这里回答（可以直接说）"))
         show(open: nil, follow: false, restart: false, next: false, start: true)
-        onSay?((many ? String(localized: "开始前问你 \(questions.count) 件事。") : "") + questions.map(\.text).joined(separator: "\n"), .important)
+        onVoiceQuestion?((many ? String(localized: "开始前问你 \(questions.count) 件事。") : "") + questions.map(\.text).joined(separator: "\n"))
     }
 
     /// 「帮我做」：计划列好了，等你点「开始做」（或者「改一下」重新说）。和 Windows 版一样
@@ -1199,7 +1198,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         startAnswering(options.isEmpty ? String(localized: "在这里回答（可以直接说）")
                                        : String(localized: "点上面的回答，或者在这里打字、直接说"))
         show(open: nil, follow: false, restart: false, next: false)
-        onSay?(question + (options.isEmpty ? "" : " " + options.prefix(4).joined(separator: String(localized: "，还是"))), .important)
+        onVoiceQuestion?(question + (options.isEmpty ? "" : " " + options.prefix(4).joined(separator: String(localized: "，还是"))))
     }
 
     private func startAnswering(_ prompt: String) {
@@ -1369,8 +1368,8 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     private var cardActions: [CardAction] = []
 
     /// 一张卡片：一段话、最前面几个自己的按钮（第一个可以是紫色的），后面可以再跟「关闭」
-    func showCard(_ text: String, pill: String, headline: String? = nil, kind: Kind = .info, actions: [CardAction], close: Bool = false) {
-        setMessage(text, kind: kind, busy: false, pill: pill, headline: headline)
+    func showCard(_ text: String, pill: String, headline: String? = nil, kind: Kind = .info, actions: [CardAction], close: Bool = false, terminal: Bool = false) {
+        setMessage(text, kind: kind, busy: false, pill: pill, headline: headline, terminal: terminal)
         show(open: nil, follow: false, restart: false, next: false, close: close, present: false)
         for (i, a) in actions.enumerated() {
             let b = PillButton(title: a.title, style: a.primary ? .primary : .secondary, target: self, action: #selector(cardTapped(_:)))
@@ -1426,9 +1425,8 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         else if mine { text += "\n" + String(localized: "（做好了点「下一步」，向导接着做）") }
         setMessage(text, kind: done ? .done : .info, busy: false,
                    pill: done ? String(localized: "找到了 ✓") : mine ? Self.yoursPill : String(localized: "第 \(number) 步 · 等你"),
-                   headline: mine ? Self.yoursHeadline(number) : nil)
+                   headline: mine ? Self.yoursHeadline(number) : nil, terminal: done)
         show(open: url.map { (String(localized: "直接打开这一页"), $0) }, follow: true, restart: false, next: !done)
-        onSay?(mine ? String(localized: "这一步要你自己来：\(say)") : say, mine || done ? .important : .step)
     }
 
     /// next：要不要「下一步」（默认出错时有，好让你再看一次屏幕）
@@ -1441,7 +1439,6 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         }
         setMessage(text, kind: kind, busy: false, pill: pill, headline: headline)
         show(open: open, follow: false, restart: restart, next: next ?? (kind == .error))
-        onSay?(text, .important)
     }
 
     /// 还没给「辅助功能」权限：先只指路，这里说一声去哪打开
@@ -1478,7 +1475,8 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
 
     /// pill：收成小刘海时上面写的那句
     /// headline：最上面那一行（黄色、粗）：「需要你回答」「需要你自己做」——向导停下来等你时，一眼看出该你做什么
-    private func setMessage(_ text: String, kind: Kind, busy: Bool, pill: String, headline: String? = nil) {
+    private func setMessage(_ text: String, kind: Kind, busy: Bool, pill: String, headline: String? = nil, terminal: Bool = false) {
+        body.terminal = terminal
         showingListening = false
         if answering {
             answering = false
@@ -1519,8 +1517,9 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         }
         // 长长的一段（步骤清单）不整段标红：只有短的出错提示是红的
         let longText = text.filter { $0 == "\n" }.count > 6
-        let color: NSColor = fullKind == .error && !longText ? GuideTheme.red : (fullKind == .done ? GuideTheme.green : GuideTheme.text)
-        message.font = .systemFont(ofSize: 14.5)
+        let color: NSColor = body.terminal ? .white : (fullKind == .error && !longText ? GuideTheme.red : (fullKind == .done ? GuideTheme.green : GuideTheme.text))
+        message.font = .systemFont(ofSize: body.terminal ? 16 : 14.5)
+        messageScroll.scrollerKnobStyle = body.terminal ? .light : .default
         message.textColor = color
         if let headline = fullHeadline {
             // 最上面一行（「需要你回答」「需要你自己做」）：粗一点、橙色，一眼看出该你了
@@ -1570,7 +1569,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         let h = min(need, cap)
         messageScrolls = need > cap
         if messageHeight.constant != h { messageHeight.constant = h }
-        let y = messageScrolls ? need - h : 0
+        let y = messageScrolls && !body.terminal ? need - h : 0
         messageScroll.contentView.scroll(to: NSPoint(x: 0, y: y))
         messageScroll.reflectScrolledClipView(messageScroll.contentView)
     }
@@ -1829,8 +1828,11 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     /// 换了一个样子以后：要你决定、看结果的放下来（你收起来了就只提醒你）；向导自己在做的，开着的过一会儿收起来，收着的只换小条上的字
     private func present() {
         pill = pendingPill
-        guard asked else { return }
-        if busy {
+        guard asked || body.terminal else { return }
+        if body.terminal {
+            toast.orderOut(nil)
+            expand(byUser: false)
+        } else if busy {
             if applyLook() { return }
             if collapsed {
                 showNotch()
@@ -2696,6 +2698,13 @@ final class TestDrag: NSObject, NSDraggingInfo {
 /// 贴着菜单栏下沿的（没拖过）上边是直的，下面两个圆角；拖过的、放在下边的四个角都是圆的（和 Windows 一样）
 final class CardBody: NSView {
     var radius: CGFloat = GuideTheme.radius { didSet { needsDisplay = true } }
+    var terminal = false {
+        didSet {
+            guard terminal != oldValue else { return }
+            appearance = terminal ? NSAppearance(named: .darkAqua) : nil
+            needsDisplay = true
+        }
+    }
     /// 文件拖到面板上（放入文件）：拖着经过时边框变蓝
     var onDropFiles: (([URL]) -> Void)? { didSet { if onDropFiles == nil { unregisterDraggedTypes() } else { registerForDraggedTypes([.fileURL]) } } }
     private var dropping = false { didSet { if dropping != oldValue { needsDisplay = true } } }
@@ -2728,7 +2737,7 @@ final class CardBody: NSView {
         // 上边直的：把上面的圆角推到窗口外面去（上边那条线也在外面，只剩左右和下面的边）
         if flushTop { r.size.height += radius + w }
         let path = NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius)
-        GuideTheme.card.setFill()
+        (terminal ? NSColor.black : GuideTheme.card).setFill()
         path.fill()
         (dropping ? GuideTheme.accent : GuideTheme.border).setStroke()
         path.lineWidth = dropping ? max(w, 2.5) : w

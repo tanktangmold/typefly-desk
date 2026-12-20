@@ -38,7 +38,14 @@ func runDevLoop() -> Never {
     exit(0)
 }
 
-/// 开发用：--mode point|together|goal（不读、不改你在提问框里选的做法）
+/// Native task report UI verification: no microphone, account, network or real edits.
+if let i = CommandLine.arguments.firstIndex(of: "--task-report-test") {
+    let path = i + 1 < CommandLine.arguments.count ? CommandLine.arguments[i + 1] : nil
+    Task { @MainActor in exit(await ScreenGuide.taskReportTest(render: path) ? 0 : 1) }
+    runDevLoop()
+}
+
+// 开发用：--mode point|together|goal（不读、不改你在提问框里选的做法）
 // 测试被叫停（你一动，测试脚本就发 SIGTERM 停掉它）：剪贴板放回测试开始时的样子再退出
 nonisolated(unsafe) var testStopSource: DispatchSourceSignal?
 if CommandLine.arguments.contains("--mode-test") || CommandLine.arguments.contains("--live-test") {

@@ -624,6 +624,7 @@ enum GuideBrain {
                              kind: kind, choose: kind == .change ? text("choose") : "", confirm: text("confirm"), scroll: scroll)
         step.targetKind = targetKind
         step.item = item
+        step.invalidTargetID = id >= 0 && item == nil
         step.expect = String(text("expect").prefix(200))
         if let pr = obj["progress"] as? Int, pr >= 0 { step.progress = min(100, pr) }
         // 长任务（0.18.0）：AI 第一眼说要先读完一大段字

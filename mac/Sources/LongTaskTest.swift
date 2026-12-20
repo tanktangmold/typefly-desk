@@ -377,7 +377,7 @@ enum LongTaskTest {
               && LongTaskState.load()?.items[0].stuck == true, panel.currentMessage)
         ScreenGuide.hardStopForTest = nil
         _ = panel.pressCardForTest("跳过这条")
-        check("跳过这条：接着做下一条，做完", await until(8) { panel.currentMessage.contains("长任务做完了") } && panel.currentMessage.contains("跳过 1 条"), panel.currentMessage)
+        check("跳过这条：接着做下一条，最后如实显示有未完成的项", await until(8) { panel.currentMessage.contains("跳过 1 条") } && !panel.currentMessage.contains("长任务做完了"), panel.currentMessage)
 
         // ---------- 6. 关了再开：从第一条没打勾的接着做；点「结束」就删掉 ----------
         let saved = LongTaskState()

@@ -1,4 +1,5 @@
 {
+ "Keynote：未确认这一步已完成。请选中准确的对象，再点「下一步」重新检查。": "Keynote: I couldn't verify this step. Select the intended object, then click Next to check again.",
   "无法确认目标。请打开正确的页面或文件，然后再试一次。": "The target could not be verified. Open the correct page or file, then try again.",
  "用 Keynote 打开": "Open in Keynote",
  "%@ 的技能": "How to: %@",
@@ -886,5 +887,14 @@
   "本机实时读屏…": "Local live window reading…",
   "读取当前窗口文字": "Read current window text",
   "正在本机观察任务窗口，点击可停止": "Observing the task window locally. Click to stop.",
-  "窗口画面已变化，或观察已停止。上一条提示已丢弃；需要时请点下一步重新查看。": "The window changed or observation stopped. The old hint was discarded. Choose Next for a fresh look."
+  "窗口画面已变化，或观察已停止。上一条提示已丢弃；需要时请点下一步重新查看。": "The window changed or observation stopped. The old hint was discarded. Choose Next for a fresh look.",
+  "任务结果": "Task result",
+  "未确认全部完成。": "Full completion wasn’t confirmed.",
+  "未确认全部完成。%@": "Full completion wasn’t confirmed. %@",
+  "已停止。已发生的改动不会撤销。": "Stopped. Changes already made weren’t undone.",
+  "已停止。%@": "Stopped. %@",
+  "操作记录（不等于已核实的改动）：": "Actions attempted (not proof of changes):",
+  "请查看下方结果，核对还有什么没做完。": "Check the results below for anything that remains.",
+  "清单：记录完成 %lld 条，跳过 %lld 条。": "Checklist: %lld marked done, %lld skipped.",
+  "没有已核实的改动可报告。": "No verified changes to report."
 }

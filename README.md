@@ -26,7 +26,7 @@ Typefly Desk is an open-source helper for macOS and Windows. You talk to it, it 
 ## How it works with you
 
 - **Hands-free (Mac).** Say "Hey Typefly" (Chinese: 呼叫小飞) and the task in one breath. No key, no Return. Interrupt any time: "stop", "no, the other one".
-- **It answers out loud (Mac)** with the voices built into macOS. Pick one per language in Settings, and download the “Premium” ones for the most natural sound.
+- **Quiet by default (Mac).** During a task there is no step-by-step narration. If you asked by voice and voice replies are enabled, it reads the result summary once. You can see the same summary, with details underneath, in a black result card. A necessary clarification or a visible safety confirmation can still interrupt a run.
 - **You see where it clicks.** A small flying cursor and a ripple show each action. Your own mouse pointer stays yours.
 - **Long tasks: read first, then act.** Give it a file, an announcement or a web page to follow: it reads everything, splits it into a checklist (where, what, done when), then does one item at a time. It moves back and forth between pages, carries a copied number from one step into a later form, uploads files, and can resume where it stopped.
 - **It answers in the language you ask in.** Even when the page is in Japanese or English, ask in Chinese and every answer and spoken reply stays in Chinese. Button names keep their original text so you can find them, but they are not read aloud in a foreign voice. Switch languages yourself and it follows.
