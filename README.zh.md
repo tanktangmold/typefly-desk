@@ -41,8 +41,8 @@ Typefly Desk 是一个开源的桌面助手，支持 Mac 和 Windows。你说一
 
 在 [Releases](https://github.com/tanktangmold/typefly-desk/releases/latest) 里：
 
-- **Windows**：`Typefly-Desk-Windows-<版本>.zip`，解压后双击「安装 Typefly Desk.cmd」，装完自动打开「开始使用」。
-- **Mac**：`Typefly-Desk-Mac-<版本>.zip`，解压后把 Typefly Desk 拖进「应用程序」，双击打开。已用 Developer ID 签名并经过 Apple 公证。
+- [Windows 0.10.0](https://github.com/tanktangmold/typefly-desk/releases/download/v2026.12.18/Typefly-Desk-Windows-0.10.0.zip)
+- **Mac**（Apple Silicon，macOS 26.4 及以上）请下载最新发布页的 Typefly-Desk-Installer 安装包。退出 Typefly Desk，解压后双击 **Install Typefly Desk**，选择「安装并替换」。
 
 ## 让别的 AI 动手（MCP）
 

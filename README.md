@@ -41,8 +41,8 @@ Press Esc at any time to stop.
 
 From [Releases](https://github.com/tanktangmold/typefly-desk/releases/latest):
 
-- **Windows**: `Typefly-Desk-Windows-<version>.zip`. Unzip, double-click “安装 Typefly Desk.cmd”; it opens Get Started when done.
-- **macOS**: `Typefly-Desk-Mac-<version>.zip`. Unzip, drag Typefly Desk to Applications and open it. Signed with Developer ID and notarized by Apple.
+- [Windows 0.10.0](https://github.com/tanktangmold/typefly-desk/releases/download/v2026.12.18/Typefly-Desk-Windows-0.10.0.zip)
+- **Mac** (Apple Silicon, macOS 26.4 or later). Download Typefly-Desk-Installer from the latest release. Quit Typefly Desk, unzip and open **Install Typefly Desk** to update in place.
 
 ## Give other AI hands (MCP)
 
