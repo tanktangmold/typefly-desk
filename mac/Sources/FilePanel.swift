@@ -96,3 +96,56 @@ enum FilePanel {
         return (x as! AXUIElement)
     }
 }
+
+extension FilePanel {
+    struct Layer {
+        let root: AXUIElement
+        let frame: CGRect
+        let path: Bool
+        func matches(_ other:Layer)->Bool {
+            path == other.path && CFEqual(root,other.root) && frame.equalTo(other.frame)
+        }
+    }
+    // A file sheet and its nested Go To box share the document's process.
+    // Require the actual parent chain, never infer ownership from a path string.
+    static func layer(_ task:TaskWindow)->Layer? {
+        let app=AXUIElementCreateApplication(task.pid)
+        AXUIElementSetMessagingTimeout(app,0.18)
+        guard let focus=AX.element(app,kAXFocusedWindowAttribute) else {return nil}
+        var cursor:AXUIElement?=focus
+        var file=false, path=false
+        for _ in 0..<6 {
+            guard let e=cursor else {break}
+            AXUIElementSetMessagingTimeout(e,0.18)
+            let identifier=AX.string(e,"AXIdentifier") ?? ""
+            file = file || panelIDs.contains(identifier)
+            path = path || identifier=="GoToWindow"
+            if file, AX.isTask(e,task),let f=AX.frame(focus),f.width>0,f.height>0 {
+                return Layer(root:focus,frame:f,path:path)
+            }
+            cursor=AX.element(e,kAXParentAttribute)
+        }
+        return nil
+    }
+}
+
+struct ShortPass {
+    private(set) var attempts=0
+    private var previous=""
+    mutating func retry(_ missing:String,eligible:Bool)->Bool {
+        let key=missing.lowercased().filter{$0.isLetter || $0.isNumber}
+        guard eligible,attempts<2,!key.isEmpty,key != previous,
+              !GuideStep.isSecret(missing), !GuideStep.isRisky(missing), !GuideStep.soft(missing),
+              !["登录","授权","权限","选择账号","需用户","需要你","确认后","手动","sign in","login","permission","user input","confirm","ログイン","権限"].contains(where:missing.lowercased().contains)
+        else {return false}
+        previous=key
+        attempts+=1
+        return true
+    }
+    static func canQueue(_ o:[String:Any])->Bool {
+        guard let k=o["kind"] as? String, k=="type" || k=="change",
+              let id=(o["target_id"] as? NSNumber)?.intValue,id>=0,
+              (o["expect"] as? String ?? "").isEmpty,o["done"] as? Bool != true else {return false}
+        return true
+    }
+}

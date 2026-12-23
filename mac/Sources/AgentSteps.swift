@@ -133,6 +133,10 @@ enum KeyPress {
 /// 进到哪个网站就告诉 AI 那个网站的门道。只按窗口标题认，不记你去过哪里。写的是大概的样子：网站会改版，AI 以屏幕上看到的为准
 enum AppNotes {
     private static let notes: [([String], String)] = [
+        (["AutoCAD","Fusion 360","LibreCAD"], "CAD: distinguish model space from paper space. Confirm units, view and selection. Prefer exact numeric input in native fields. Never infer scale or coordinates from pixels; verify dimensions."),
+        (["Final Cut","Premiere Pro","DaVinci Resolve","CapCut","剪映"], "Timeline: distinguish source viewer from timeline. Identify track, lock state, clip, timecode and frame rate. Use a native time field rather than guessing pixels. Check the resulting cut and do not overwrite originals."),
+        (["Figma","Canva","Inkscape","Illustrator","Photoshop"], "Design: distinguish artboard from layer list. Confirm selected layer, lock state and zoom. Use exact transform fields. Never assume the canvas center selects the intended object."),
+        (["Word","PowerPoint","Keynote"], "For new deliverables prefer save_file with the requested format. In an existing document verify document, slide and selected object before editing. Never assume a click succeeded."),
         (["メルカリ", "Mercari", "mercari"],
          "Mercari Shops product edit pages are one long form: 商品名, 商品の説明 (long text: change only the part asked, with find), 販売価格, and 在庫 / 数量 further down. Changes are kept only after the save button at the bottom (usually 更新する): scroll down to it."),
         (["Shopify"],
@@ -144,8 +148,25 @@ enum AppNotes {
         (["Google カレンダー", "Google Calendar", "Google 日历", "Google 日曆"],
          "Google Calendar: to move an event, open it, click the pencil (編集 / Edit event), change the date and time boxes (they accept typing), then 保存 / Save; no dragging needed."),
         (["Excel", "スプレッドシート", "Google Sheets", "Google 表格", "Numbers"],
-         "Spreadsheet: click the cell (find it by the row label on the left and the column header on top), type the value, then press Return; it saves by itself."),
+         "Spreadsheet: click the cell (find it by the row label on the left and the column header on top), type the value, then press Return; verify the cell value and saved state; do not assume autosave."),
     ]
+
+    // Hints only: they cannot authorize an action or change a window boundary.
+    static func context(_ name: String, items: [ScreenItem]) -> String? {
+        var hints = [String]()
+        if let note = forWindow(name) { hints.append(note) }
+        let bound = items.filter { $0.element != nil || $0.webRef != nil }
+        let labels = bound.filter { $0.isControl && !$0.name.isEmpty }.map(\.name)
+        if labels.count < 3 {
+            hints.append("Few actionable controls are exposed. OCR labels do not identify objects. Use visible menus or exact numeric fields. If a canvas, board or timeline cannot be grounded, ask for the target; do not guess a position.")
+        } else if Set(labels).count < labels.count {
+            hints.append("Controls share labels. Disambiguate by row, column, state and current ID. Re-read after scrolling or a view change.")
+        }
+        if bound.contains(where: { $0.state.contains("selected") }) {
+            hints.append("Check selection before opening or editing. A single selection is not a request to open.")
+        }
+        return hints.isEmpty ? nil : hints.joined(separator: " ")
+    }
 
     static func forWindow(_ title: String) -> String? {
         guard !title.isEmpty else { return nil }

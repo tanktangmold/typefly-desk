@@ -23,6 +23,7 @@ import SwiftUI
         i.menu = m
         item = i
         NotificationCenter.default.addObserver(self, selector: #selector(liveBadge), name: WindowFrames.changed, object: WindowFrames.shared)
+        NotificationCenter.default.addObserver(self, selector:#selector(liveBadge),name:TaskMovie.changed,object:nil)
         liveBadge()
         for n in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(suspendCapture), name: n, object: nil)
@@ -39,10 +40,12 @@ import SwiftUI
         }
         add(String(localized: "叫小飞来（双击 Control）"), #selector(ask))
         add(String(localized: "说「呼叫小飞」就来"), #selector(wake), on: WakeWord.on)
+        add(TaskMovie.shared.active ? "停止录屏并保存" : "录制当前任务窗口…",#selector(movie))
         let live = WindowFrames.shared.active
         add(live ? String(localized: "停止本机实时读屏") : String(localized: "本机实时读屏…"), #selector(toggleLive), on: live)
         if live { add(String(localized: "读取当前窗口文字"), #selector(readLive)) }
         menu.addItem(.separator())
+        add("独立浏览窗口…", #selector(openModeling))
         add(String(localized: "历史记录…"), #selector(history))
         if DeskModel.shared.stepsLeft > 0 { add(String(localized: "开始使用…"), #selector(gettingStarted)) }
         add(String(localized: "设置…"), #selector(settings), key: ",")
@@ -51,8 +54,31 @@ import SwiftUI
         menu.addItem(.separator())
         add(String(localized: "退出 Typefly Desk"), #selector(quit), key: "q")
     }
-    @objc private func suspendCapture() { WindowFrames.shared.stop() }
+    @objc private func movie() {ScreenGuide.shared.movieCommand(TaskMovie.shared.active ? .stop : .start)}
+    @objc private func suspendCapture() { WindowFrames.shared.stop();TaskMovie.shared.stop() }
     @objc private func liveBadge() {
+        if TaskMovie.shared.active {
+            let m=TaskMovie.shared
+            item?.length=NSStatusItem.variableLength
+            item?.button?.imagePosition = .imageLeading
+            item?.button?.title=" "+m.status
+            if !m.recording {
+                item?.button?.image=NSImage(systemSymbolName:"hourglass",accessibilityDescription:m.status)
+                item?.button?.contentTintColor = .systemOrange
+                item?.button?.toolTip="窗口录屏 · "+m.status
+                return
+            }
+            let image=NSImage(systemSymbolName:"record.circle.fill",accessibilityDescription:"正在录屏，点菜单停止")
+            image?.isTemplate=true
+            item?.button?.image=image
+            item?.button?.contentTintColor = .systemRed
+            item?.button?.toolTip="正在录制任务窗口，点菜单停止并保存"
+            return
+        }
+        item?.length=NSStatusItem.squareLength
+        item?.button?.title=""
+        item?.button?.imagePosition = .imageOnly
+        item?.button?.contentTintColor=nil
         let active = WindowFrames.shared.active
         let label = active ? String(localized: "正在本机观察任务窗口，点击可停止") : "Typefly Desk"
         let image = NSImage(systemSymbolName: active ? "eye.circle.fill" : "paperplane.fill", accessibilityDescription: label)
@@ -60,6 +86,39 @@ import SwiftUI
     }
     @objc private func toggleLive() { ScreenGuide.shared.toggleWindowObservation() }
     @objc private func readLive() { ScreenGuide.shared.readWindowObservation() }
+    private var openingBrowser=false
+    @objc private func openModeling() {
+        guard !openingBrowser else {return}
+        openingBrowser=true
+        Task { @MainActor in
+            defer {self.openingBrowser=false}
+            await self.showBrowser()
+        }
+    }
+    private func presentBrowserAlert(_ alert:NSAlert) -> NSApplication.ModalResponse {
+        NSApp.activate(ignoringOtherApps:true)
+        alert.window.level=NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.mainMenuWindow))+3)
+        alert.window.collectionBehavior=[.moveToActiveSpace,.fullScreenAuxiliary]
+        alert.window.center()
+        return alert.runModal()
+    }
+    private func showBrowser() async {
+        let workspace = CADWorkspace.shared
+        if !workspace.running {
+            let info=NSAlert()
+            info.messageText="打开独立浏览窗口？"
+            info.informativeText="新窗口会打开空白页，请在地址栏输入网址。登录状态与日常 Chrome 分开。只保留一个网页，保持 100% 缩放。在网页中唤出小飞，选「帮我做」，即可使用独立点击、滚动、拖动和输入。按 Esc 可停止任务。"
+            info.addButton(withTitle:"打开独立浏览窗口")
+            info.addButton(withTitle:"取消")
+            guard presentBrowserAlert(info) == .alertFirstButtonReturn else {return}
+        }
+        do {try await workspace.open()} catch {
+            let errorPanel=NSAlert()
+            errorPanel.messageText="无法打开独立浏览窗口"
+            errorPanel.informativeText=(error as? CADWorkspace.LaunchError)?.errorDescription ?? "请检查应用程序目录中的 Google Chrome 和独立配置目录是否可用。"+error.localizedDescription
+            _ = presentBrowserAlert(errorPanel)
+        }
+    }
     @objc private func ask() { ScreenGuide.shared.start() }
     @objc private func wake() { WakeWord.on.toggle() }
     @objc private func history() { ScreenGuide.shared.openHistory() }
@@ -125,7 +184,7 @@ enum KeyboardApp {
 /// 设置窗口背后的数
 @MainActor final class DeskModel: ObservableObject {
     static let shared = DeskModel()
-    @Published var service = DeskAI.service { didSet { if service != oldValue { DeskAI.service = service; models = []; note = "" } } }
+    @Published var service = DeskAI.service { didSet { if service != oldValue { key = ""; DeskAI.service = service; models = []; note = "" } } }
     @Published var models: [String] = []
     @Published var model = ""
     @Published var key = ""
@@ -246,16 +305,41 @@ enum KeyboardApp {
     }
 
     /// 「同意并保存」：Key 只进钥匙串
+    var credential: String {
+        switch service {
+        case .chatgpt: return "chatgpt.tokens"
+        case .claude: return Keychain.active("claude.key")
+        case .other: return Keychain.active("other.key")
+        case .keyboard: return ""
+        }
+    }
+    func authorizeCredential() async {
+        guard !working, !credential.isEmpty else { return }
+        let name = credential
+        working = true
+        defer { working = false }
+        let ok = await Task.detached { Keychain.authorize(name) }.value
+        guard name == credential else { return }
+        guard ok && !Keychain.blocked(name) else {
+            say("钥匙串仍未授权，已停止重试。", bad: true)
+            return
+        }
+        reload()
+        say("已获得钥匙串访问权限。")
+    }
     func saveKey() {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !k.isEmpty { Keychain.set(k, for: service == .claude ? "claude.key" : "other.key") }
+        if !k.isEmpty && !Keychain.saveAPI(k, base: service == .claude ? "claude.key" : "other.key") {
+            say("未能保存密钥，已停止连接。", bad: true)
+            return
+        }
         if service == .other { DeskAI.otherURL = DeskAI.base(url) }
         key = ""
         say(String(localized: "正在连接…"))
         Task { await loadModels() }
     }
     func forgetKey() {
-        Keychain.set(nil, for: service == .claude ? "claude.key" : "other.key")
+        guard Keychain.forgetAPI(credential) else { say("未能删除密钥。", bad: true); return }
         models = []
         say("")
         objectWillChange.send()
@@ -313,6 +397,7 @@ enum KeyboardApp {
 }
 
 struct DeskSettingsView: View {
+    @AppStorage("cadAutomaticPointer") private var cadAutomaticPointer = false
     @ObservedObject var m: DeskModel
 
     var body: some View {
@@ -522,6 +607,11 @@ struct DeskSettingsView: View {
                 LabeledContent("版本") { Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") }
             }
             Section {
+                Toggle("在支持的建模页面自动选择鼠标并拖放", isOn: $cadAutomaticPointer)
+            } footer: {
+                Text("仅限「帮我做」中明确要求的建模操作。独立窗口用独立指针，普通 Chrome 会移动系统鼠标。按 Esc 可停止。")
+            }
+            Section {
                 Picker("Typefly 指针动画速度", selection: $m.cursorPace) {
                     Text("慢速").tag(CursorPace.slow)
                     Text("标准").tag(CursorPace.standard)
@@ -587,6 +677,10 @@ struct DeskSettingsView: View {
     }
 
     @ViewBuilder private var service: some View {
+        if m.service == .chatgpt && Keychain.blocked(m.credential) {
+            Text("钥匙串需要你授权，已暂停自动读取。")
+            Button("请求钥匙串授权…") { Task { await m.authorizeCredential() } }.disabled(m.working)
+        } else {
         switch m.service {
         case .keyboard:
             Text("不用再登录一次。要换 AI 服务，在 Typefly AI 输入法的设置里换。").foregroundStyle(.secondary)
@@ -605,6 +699,9 @@ struct DeskSettingsView: View {
                 }
                 TextField("接口地址", text: $m.url)
             }
+            if Keychain.blocked(m.credential) {
+                Text("无法自动读取旧密钥。请在下方重新粘贴 API Key，保存后改用新记录，旧记录保留。").foregroundStyle(.secondary)
+            }
             SecureField("API Key", text: $m.key, prompt: m.hasKey ? Text("已保存在钥匙串里") : Text("粘贴到这里"))
             HStack {
                 if let page = m.service == .claude ? "https://console.anthropic.com/settings/keys" : DeskAI.presets.first(where: { $0.url == m.url })?.keys, let u = URL(string: page) {
@@ -612,10 +709,11 @@ struct DeskSettingsView: View {
                 }
                 Spacer()
                 if m.hasKey { Button("删掉 Key") { m.forgetKey() } }
-                Button("同意并保存") { m.saveKey() }.disabled(m.key.isEmpty && !m.hasKey && m.service == .claude)
+                Button("同意并保存") { m.saveKey() }.disabled(m.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !m.hasKey && (m.service == .claude || Keychain.blocked(m.credential)))
             }
             if m.hasKey || !m.models.isEmpty { modelPicker }
         }
+    }
     }
     @ViewBuilder private var modelPicker: some View {
         if m.models.isEmpty {

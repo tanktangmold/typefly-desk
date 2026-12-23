@@ -1080,7 +1080,7 @@ enum AX {
     /// 窗口里所有能打字的框（密码框不算）和它们的名字：框自己的名字、提示字、挂着的说明，
     /// 或者紧挨在它左边（同一行）、上面的那段字。最多看 5000 项、2.5 秒
     static func allFields(in task: TaskWindow) -> [FieldInfo] {
-        guard let w = window(task) else { return [] }
+        guard let w = FilePanel.layer(task)?.root ?? window(task) else { return [] }
         var found = collectFields(in: w)
         // 网页刚打开时第一次问，网页那一块常常还是空的（它的辅助功能树还没建好）：等一下再找一次
         if found.webEmpty {

@@ -47,8 +47,8 @@ enum DeskAI {
     private static func local(_ u: String) -> Bool { u.hasPrefix("http://localhost") || u.hasPrefix("http://127.0.0.1") }
     static var otherURL: String { get { d.string(forKey: "ai.other.url") ?? presets[0].url } set { d.set(newValue, forKey: "ai.other.url") } }
     static var otherModel: String { get { d.string(forKey: "ai.other.model") ?? "" } set { d.set(newValue, forKey: "ai.other.model") } }
-    static var claudeKey: String { Keychain.get("claude.key") ?? "" }
-    static var otherKey: String { Keychain.get("other.key") ?? "" }
+    static var claudeKey: String { Keychain.get(Keychain.active("claude.key")) ?? "" }
+    static var otherKey: String { Keychain.get(Keychain.active("other.key")) ?? "" }
 
     /// 用自己接的（不借键盘的）
     static var own: Bool { service != .keyboard }
@@ -258,17 +258,82 @@ enum Keychain {
     private static func query(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
     }
-    static func get(_ account: String) -> String? {
+    // Legacy login keychain. Never block a UI refresh on a password dialog.
+    private static let gate = NSLock()
+    private static func quiet<T>(_ fallback: T, _ operation: () -> T) -> T {
+        gate.lock()
+        defer { gate.unlock() }
+        var previous: DarwinBoolean = false
+        guard SecKeychainGetUserInteractionAllowed(&previous) == errSecSuccess,
+              SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { return fallback }
+        defer { SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+        return operation()
+    }
+    private static func read(_ account: String) -> (OSStatus,String?) {
+        quiet((errSecInteractionNotAllowed,nil)) {
+            readQuiet(account)
+        }
+    }
+    private static func readQuiet(_ account: String) -> (OSStatus,String?) {
+        var q = query(account)
+        q[kSecReturnData as String] = true
+        q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        guard status == errSecSuccess, let data = out as? Data else { return (status,nil) }
+        return (status,String(data:data,encoding:.utf8))
+    }
+    static func get(_ account: String) -> String? { read(account).1 }
+    static func blocked(_ account: String) -> Bool {
+        let status = read(account).0
+        return status != errSecSuccess && status != errSecItemNotFound
+    }
+    private static func copyStatus(_ account: String) -> OSStatus {
         var q = query(account)
         q[kSecReturnData as String] = true
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        return SecItemCopyMatching(q as CFDictionary, &out)
     }
-    /// 空的就删掉
+    static func authorize(_ account: String) -> Bool {
+        copyStatus(account) == errSecSuccess
+    }
+    // Only an opaque slot identifier goes in preferences. Never fall back to
+    // an obsolete credential after the replacement was deleted.
+    static func active(_ base: String) -> String {
+        guard let suffix = UserDefaults.standard.string(forKey:"credential.slot." + base),
+              UUID(uuidString:suffix) != nil else { return base }
+        return base + "." + suffix
+    }
+    static func saveAPI(_ value: String, base: String) -> Bool {
+        guard !value.isEmpty, ["claude.key","other.key"].contains(base) else { return false }
+        return quiet(false) {
+            let current = active(base)
+            let status = readQuiet(current).0
+            if status == errSecSuccess || status == errSecItemNotFound {
+                return set(value,for:current) && readQuiet(current).1 == value
+            }
+            let suffix = UUID().uuidString
+            let fresh = base + "." + suffix
+            var item = query(fresh)
+            item[kSecValueData as String] = Data(value.utf8)
+            guard SecItemAdd(item as CFDictionary,nil) == errSecSuccess else { return false }
+            guard readQuiet(fresh).1 == value else {
+                SecItemDelete(query(fresh) as CFDictionary)
+                return false
+            }
+            UserDefaults.standard.set(suffix,forKey:"credential.slot." + base)
+            return true
+        }
+    }
+    static func forgetAPI(_ account: String) -> Bool {
+        quiet(false) { set(nil,for:account) }
+    }
     @discardableResult static func set(_ value: String?, for account: String) -> Bool {
         let q = query(account)
-        guard let value, !value.isEmpty else { SecItemDelete(q as CFDictionary); return true }
+        guard let value, !value.isEmpty else {
+            let status = SecItemDelete(q as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
         let data = [kSecValueData as String: Data(value.utf8)]
         let s = SecItemUpdate(q as CFDictionary, data as CFDictionary)
         guard s == errSecItemNotFound else { return s == errSecSuccess }

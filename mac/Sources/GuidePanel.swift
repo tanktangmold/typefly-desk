@@ -45,6 +45,8 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     var offerHandOver = false
     /// 收起来的控制条上的名字：空的是「向导正在操作：第 k/N 步…」，「帮我做」是「帮我做：第 k/N 步」
     var runTitle = ""
+    var activityLabel = ""
+
     /// 「帮我做」在后台做：不讲解，向导在忙的时候马上收起来，只留最上面的控制条
     var quietRun = false
     /// 点了麦克风
@@ -1671,6 +1673,12 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         guard barControls == .pause && (stepNow > 0 || stepMax > 0) else {
             let p = pill.isEmpty ? pendingPill : pill
             return p.isEmpty ? titleLabel.stringValue : p
+        }
+        if !activityLabel.isEmpty {return activityLabel}
+        if quietRun && !Self.quiet {
+            if runTitle.hasPrefix("第") || runTitle=="独立浏览" || runTitle=="独立建模" {return runTitle}
+            if percent >= 0 {return "正在处理 · 约 \(percent)%"}
+            return runTitle=="后台做" ? "正在后台处理…" : "正在处理任务…"
         }
         // 「帮我做：第 12 步 · 已完成约 40%」：没有上限，只说做到第几步、大概做了多少（和 Windows 版一样）；
         // 任务窗口不在最前面时 runTitle 是「后台做」

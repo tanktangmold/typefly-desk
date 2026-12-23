@@ -134,10 +134,13 @@ enum ScreenShot {
     }
 
     /// 发给 AI 的图：最长边不超过 maxSide，JPEG
-    static func jpegForAI(_ image: CGImage, maxSide: CGFloat) throws -> (Data, CGSize) {
+    static func modelSize(_ image: CGImage, maxSide: CGFloat) -> CGSize {
         let w = CGFloat(image.width), h = CGFloat(image.height)
         let s = min(1, maxSide / max(w, h))
-        let size = CGSize(width: (w * s).rounded(), height: (h * s).rounded())
+        return CGSize(width: (w * s).rounded(), height: (h * s).rounded())
+    }
+    static func jpegForAI(_ image: CGImage, maxSide: CGFloat) throws -> (Data, CGSize) {
+        let size=modelSize(image,maxSide:maxSide)
         guard let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
         else { throw GuideError.capture }

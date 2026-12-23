@@ -510,6 +510,159 @@ if let i = CommandLine.arguments.firstIndex(of: "--draws-web"), i + 1 < CommandL
 
 // 开发用：TypeflyGuide --command-test —— 「运行命令」那一步的规则（哪些拦、哪些放）、并成一行，和在后台跑（中文输出、出错、
 // 到时间停、留在后台的一起停、输出太长、不接键盘输入、按「结束」停）。只跑 sleep、ls、printf 这种不碰东西的命令
+if let i=CommandLine.arguments.firstIndex(of:"--movie-test"),i+1<CommandLine.arguments.count {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    Task { @MainActor in exit(await TaskMovie.test(URL(fileURLWithPath:CommandLine.arguments[i+1])) ? 0 : 1) }
+    NSApplication.shared.run()
+}
+if CommandLine.arguments.contains("--cad-proposal-test") {
+
+ let raw:[String:Any] = ["kind":"drag","done":false,"text":"球","target_id":-1,"to_id":-1,"x":934.5,"y":248,"to_x":410,"to_y":300]
+ let screen = CGRect(x:-1920,y:120,width:1920,height:968)
+ func make(_ d:[String:Any])->CADProposal? { CADProposal(d,pixels:CGSize(width:960,height:484),screen:screen) }
+ let proposal=make(raw)!
+ let (a,b)=proposal.local(screen)!
+ precondition(a == CGPoint(x:1869,y:496) && b == CGPoint(x:820,y:600))
+ precondition(proposal.local(screen.offsetBy(dx:1920,dy:0)) == nil)
+ precondition(CADProposal.requested("请在当前 Tinkercad 新建一个 3D 设计，用界面里的基本形状独立做一只猫"))
+ precondition(!CADProposal.requested("看一下 Tinkercad 项目"))
+ precondition(!CADProposal.requested("帮我建模"))
+ for (key,value) in ["target_id":3,"to_id":4,"text":"未知","x":-1,"y":484,"to_x":960,"to_y":Double.nan,"done":true,"kind":"open"] as [String:Any] {
+ var d=raw; d[key]=value; precondition(make(d)==nil,key)
+ }
+ let shape=CADGesture(shape:"球",a:a,b:b)
+ precondition(shape.permitted(screen.size))
+ precondition(!CADGesture(shape:"球",a:b,b:a).permitted(screen.size))
+ precondition(!CADGesture(shape:"球",a:a,b:CGPoint(x:200,y:20)).permitted(screen.size))
+ precondition(!CADGesture.validURL("https://tinkercad.com.example.org/things/123/edit"))
+ precondition(CADGesture.validURL("https://www.tinkercad.com/things/123/edit"))
+
+ let ask = "请在当前 Tinkercad 新建一个 3D 设计，用界面里的基本形状独立做一只猫"
+ let name = "3D design - Tinkercad (Google Chrome)"
+ let prompt = GuideBrain.systemFor(mode:.goal,window:name,goal:ask,items:[],verifiedCAD:true)
+ let dedicated = GuideBrain.systemFor(mode:.goal,window:name,goal:ask,items:[],verifiedCAD:true,independent:true)
+ let unverified = GuideBrain.systemFor(mode:.goal,window:name,goal:ask,items:[],independent:true)
+ precondition(dedicated.contains("Typefly virtual pointer") && !dedicated.contains("Only the system mouse"))
+ precondition(prompt.contains("Only the system mouse") && !prompt.contains("virtual pointer"))
+ precondition(!unverified.contains("virtual pointer") && !unverified.contains("palette-to-workplane"))
+ precondition(LiveSteps.system.contains("Typefly local tools") && LiveSteps.system.contains("system mouse only"))
+ precondition(prompt.contains("palette-to-workplane") && prompt.contains("exact shape token") && !prompt.contains("to_id, to_x, to_y: always -1"))
+ precondition(!GuideBrain.systemFor(mode:.point,window:name,goal:ask,items:[]).contains("palette-to-workplane"))
+ precondition(!GuideBrain.systemFor(mode:.goal,window:"Mail",goal:ask,items:[]).contains("palette-to-workplane"))
+ let ctx = CGContext(data:nil,width:4,height:4,bitsPerComponent:8,bytesPerRow:16,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+ let shot = GuideShot(image:ctx.makeImage()!,screenFrame:screen,aiImage:Data(),aiSize:CGSize(width:960,height:484),scale:1)
+ let browserPrompt = GuideBrain.systemFor(mode:.goal,window:"Web",goal:"拖动方块",items:[],independent:true)
+ precondition(browserPrompt.contains("isolated web page only"))
+ let label=FoundText(id:3,text:"Sample",box:CGRect(x:0.2,y:0.3,width:0.1,height:0.1))
+ let webClick=GuideBrain.parse(["kind":"open","field":"double","target_id":3,"say":"双击"],shot:shot,texts:[label],mode:.goal)
+ precondition(webClick.webButton=="double" && webClick.targetKind=="text (OCR)" && webClick.target != nil)
+ let webDrag=GuideBrain.parse(["kind":"drag","x":50,"y":100,"to_x":300,"to_y":240,"target_id":-1,"to_id":-1],shot:shot,texts:[],mode:.goal)
+ precondition(webDrag.target != nil && webDrag.dragTo != nil && webDrag.safeKind == .drag)
+ QuickRead.test()
+ precondition(LiveSteps.maxLines==6)
+ precondition(LiveSteps.endsBatch(["kind":"key","text":"Return"]))
+ precondition(LiveSteps.endsBatch(["kind":"open","target_id":2]))
+ precondition(LiveSteps.endsBatch(["kind":"type","target_id":4,"expect":"dialog"]))
+ precondition(!LiveSteps.endsBatch(["kind":"type","target_id":4]))
+ let row:[String:Any]=["kind":"type","target_id":3,"text":"x"]
+ let parsed=GuideBrain.parse(["kind":"type","text":"a","target_id":1,"then":Array(repeating:row,count:5)],shot:shot,texts:[],mode:.goal)
+ precondition(parsed.then.count==5)
+ var batch=FieldPlan()
+ batch.begin(1,window:nil,title:"",request:"sample")
+ for i in 2...6 {precondition(batch.append(["kind":"type","target_id":i,"text":"test"]))}
+ precondition(batch.ready.count==1 && batch.reserve.count==4)
+ precondition(!batch.append(["kind":"type","target_id":7]))
+ for i in 2...6 {
+    batch.advance()
+    precondition(batch.ready.count<=2)
+    let issued=batch.take()
+    precondition(issued?["target_id"] as? Int == i)
+ }
+ precondition(!batch.pending)
+ batch.begin(1,window:nil,title:"",request:"sample")
+ precondition(!batch.append(["kind":"type","target_id":1]))
+ precondition(!batch.append(["kind":"type","target_id":2]))
+ var original=ScreenItem(id:2,kind:"text box",name:"Title",frame:CGRect(x:50,y:50,width:100,height:25))
+ var revised=original
+ revised.id=9
+ precondition(FieldPlan.matches(original,revised))
+ revised.state="user typed"
+ precondition(!FieldPlan.matches(original,revised))
+ print("Six-step planning, 2+2+2 cadence, duplicate and changed value checks passed")
+ var pass=ShortPass()
+ precondition(!pass.retry("请登录",eligible:true))
+ precondition(!pass.retry("付款",eligible:true))
+ precondition(!pass.retry("",eligible:true))
+ precondition(!pass.retry("未完成步骤",eligible:false))
+ precondition(pass.retry("还缺标题",eligible:true))
+ precondition(!pass.retry("还缺标题。",eligible:true))
+ precondition(pass.retry("还缺图例",eligible:true))
+ precondition(!pass.retry("其他事项",eligible:true))
+ print("Short pass, batch boundaries and bounded audit continuation passed")
+ print("Independent browser prompt, OCR target and coordinate drag passed")
+ let step = GuideBrain.parse(raw,shot:shot,texts:[],mode:.goal)
+ precondition(step.safeKind == .drag && step.cadProposal?.local(screen)?.0 == a)
+ precondition(CADProposal.editorRequest("这个小猫之前失败了，重新再建"))
+ precondition(!CADProposal.editorRequest("给我泡杯茶"))
+ let follow = GuideBrain.systemFor(mode:.goal,window:name,goal:"重做这只小猫",items:[],verifiedCAD:true)
+ precondition(follow.contains("palette-to-workplane") && follow.contains("resize one anchor"))
+ precondition(!GuideBrain.systemFor(mode:.point,window:name,goal:ask,items:[],verifiedCAD:true).contains("palette-to-workplane"))
+ let normal = GuideBrain.systemFor(mode:.together,window:"Editor (Safari)",goal:"完成上一项",items:[])
+ for rules in [normal, prompt, follow, LiveSteps.system] {
+     for key in ["single click","Cmd+A","right-click","scroll","drag","dimension","upload","download","expect"] {
+         precondition(rules.contains(key),key)
+     }
+ }
+ precondition(normal.contains("\"drag\":") && !normal.contains("palette-to-workplane"))
+ precondition(!GuideBrain.systemFor(mode:.point,window:name,goal:ask,items:[]).contains(PointerRules.actions))
+ precondition(CADProposal.editorRequest("编辑尺寸，把宽度改成 12 mm"))
+ let move = LiveSteps.expand(#"{"kind":"drag","id":2,"to_id":6,"done":true}"#)!
+ precondition(move["target_id"] as? Int == 2 && move["to_id"] as? Int == 6 && move["done"] as? Bool == false && LiveSteps.endsBatch(move))
+ precondition(LiveSteps.expand(#"{"kind":"drag","id":2,"to_id":2}"#) == nil)
+ precondition(LiveSteps.expand(#"{"kind":"drag","id":2,"to_x":120}"#) == nil)
+ let size = LiveSteps.expand(#"{"kind":"type","id":3,"field":"宽度","text":"12","expect":"宽度 12 mm","done":true}"#)!
+ precondition(size["expect"] as? String == "宽度 12 mm" && size["done"] as? Bool == false && LiveSteps.endsBatch(size))
+ precondition(!LiveSteps.endsBatch(LiveSteps.expand(#"{"kind":"type","id":3,"text":"12"}"#)!))
+ precondition(LiveSteps.expand(#"{"kind":"scroll","dir":"down","id":3}"#)?["scroll"] as? String == "down")
+ let cat = "请在 Tinkercad 新建一个 3D 设计，用基本形状独立建模一只猫，不要导入模型。"
+ precondition(CADProposal.automatic(cat,enabled:true,goalMode:true,dedicated:false) == .system)
+ precondition(CADProposal.automatic(cat,enabled:true,goalMode:true,dedicated:true) == .independent)
+ precondition(CADProposal.automatic(cat,enabled:false,goalMode:true,dedicated:false) == nil)
+ precondition(CADProposal.automatic(cat,enabled:true,goalMode:false,dedicated:true) == nil)
+ for q in ["如何拖动球体","只看这个模型","帮我建模一只猫但不要拖动","看看 Tinkercad","继续","先问我再做一只猫"] {
+     precondition(CADProposal.automatic(q,enabled:true,goalMode:true,dedicated:true) == nil)
+ }
+ let followCat="额，你做这个猫的模型的话，我提示你，你可以把右边的图标图形，然后通过搭积木的形式做出这个猫的形状"
+ precondition(CADProposal.automatic(followCat,enabled:true,goalMode:true,dedicated:false) == .system)
+ let voiceCAD="你好，小飞，请在目前我这个页面上新建一个 3D 建模，然后在建模中里把用右边的模块化建一个小猫建议只小猫；确定；确定确定；允许鼠标允许"
+ for dedicated in [true,false] {
+     precondition(CADProposal.automatic(voiceCAD,enabled:true,goalMode:true,dedicated:dedicated) == (dedicated ? .independent : .system))
+ }
+ for phrase in ["确定","确定确定","允许鼠标允许","允许使用系统鼠标"] {
+     precondition(CADProposal.acknowledgement(phrase))
+     precondition(CADProposal.automatic(phrase,enabled:true,goalMode:true,dedicated:false)==nil)
+ }
+ for phrase in ["不允许","确定然后发送","暂停","不要用系统鼠标"] {
+     precondition(!CADProposal.acknowledgement(phrase))
+ }
+ precondition(CADProposal.automatic(voiceCAD+"，不要用系统鼠标",enabled:true,goalMode:true,dedicated:false)==nil)
+ precondition(CADRecovery.test())
+ precondition(CADPlan.test())
+ precondition(CADProposal.continuation("操作") && !CADProposal.continuation("停止操作"))
+ precondition(CADProposal.namedBlock("但当前操作方式不支持这种拖放，因此暂时无法继续建模"))
+ precondition(!CADProposal.namedBlock("请登录后再继续"))
+ precondition(CADProposal.continuation("不用切换，继续做这个任务了，这个任务还没完呢"))
+ precondition(!CADProposal.continuation("继续做这个任务然后发送给客户"))
+ precondition(CADProposal.namedBlock("当前界面未提供可用于拖放基本形状的具名目标"))
+ precondition(prompt.contains("do not need named targets") && !prompt.contains("distinct visible named rows"))
+ precondition(CADChoices.eligible(cat) && !CADChoices.eligible("建模一只猫，耳朵宽度 12 mm"))
+ precondition(CADChoices.resize([CGPoint(x:216,y:617),CGPoint(x:290,y:617),CGPoint(x:213,y:674),CGPoint(x:291,y:674)]).map(\.id)==["grow","shrink"])
+ precondition(CADChoices.resize([.zero]).isEmpty)
+ print("CAD menu and resize tests passed")
+ print("CAD proposal, same-design continuation, coordinate prompts and automatic delivery tests passed")
+ exit(0)
+}
+
 if CommandLine.arguments.contains("--command-test") {
     Task { await CommandTest.run(); exit(0) }
     runDevLoop()
@@ -940,6 +1093,15 @@ if let i = CommandLine.arguments.firstIndex(of: "--panel-demo") {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+        guard TaskMovie.shared.active else {return .terminateNow}
+        TaskMovie.shared.stop()
+        Task { @MainActor in
+            while TaskMovie.shared.active {try? await Task.sleep(nanoseconds:100_000_000)}
+            sender.reply(toApplicationShouldTerminate:true)
+        }
+        return .terminateLater
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 菜单栏 App 没有看得见的菜单，但 ⌘V、⌘C、⌘W 要靠它（设置里粘贴 API Key）
         let menu = NSMenu(), edit = NSMenuItem(), file = NSMenuItem()

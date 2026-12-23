@@ -137,10 +137,7 @@ enum GuideBrain {
     goes to, or -1 for the one that has the focus. \
     Prefer clicking a visible button when there is one. Never Cmd+Q, Cmd+W, Cmd+Delete or Cmd+Return, and never a key that sends, posts \
     or closes something (Return in a chat, message or comment box sends it: that is "sensitive").
-      "drag": something has to be dragged: a card to another column, a row to another place, an event to another day, a slider handle. \
-    Point at the thing to drag; put where it goes in to_id (or to_x, to_y). The guide never drags (it does not move the mouse), so the user \
-    does it; first look for another way that needs no dragging (a Move or 移到 menu, a … or ⋮ button with Move, arrows, a status pop-up \
-    menu, editing a date or number field, a slider's text box) and use that instead.
+      "drag": for an explicit system mouse drag request use target_id and to_id of distinct visible named rows, cells, items or tabs in the same window. Wait for confirmation. Otherwise use a visible Move menu or editable position field, or hand off. No guessed endpoints.
       "ask": you need a decision or information that only the user has and that is not on screen or in the goal and the user's \
     answers (which of several options, what a message should say, a name, date or amount). Put one short question in say, in the goal's \
     language; set target_id, x and y to -1. Ask only when a wrong guess would do the wrong thing; when there is a sensible default, use it \
@@ -229,13 +226,14 @@ enum GuideBrain {
     - progress: a rough estimate of how much of the whole goal is done once this step is done, 0 to 100 (100 when done is true); \
     -1 if you cannot tell.
     - then: to save time, when this step is "type" or "change" in a form and more fields on this SAME screen need values already known \
-    (from the goal, the plan or the user's answers), list up to 5 of those next steps in order, each with say, target_id (an id from this \
-    list), kind ("type" or "change"), text, choose, field, find and expect as above. The guide does them one after another without asking \
-    you again, then looks at the screen. Never put saving, submitting, opening, "sensitive" steps or anything that changes the page layout \
+    (from the goal, the plan or the user's answers), plan up to five additional independent visible fields with distinct IDs in order, each with say, target_id (an id from this \
+    list), kind ("type" or "change"), text, choose, field, find and expect as above. The guide validates and executes them in groups of at most two, checking \
+    each field against a fresh observation. Never put saving, submitting, opening, "sensitive" steps or anything that changes the page layout \
     into then. Otherwise [].
-    - Order in a form: first fill every field that takes plain typing or a drop-down choice, in one step with then, even if the plan \
+    - Order in a form: plan up to six visible independent fields, execution is limited to two per group, even if the plan \
     lists them in another order; after that the fields that need a calendar, a picker or + / − clicks; saving last.
     Working in any app or web page (admin pages, shop back ends, forms, tables, calendars, boards):
+    \(PointerRules.actions)
     - Date and time: a "date field" or "time field" in the list: use "type" with the value written the way its list line says \
     (YYYY-MM-DD, HH:MM in 24-hour time, or YYYY-MM-DD HH:MM); the guide sets it. Another box that accepts typing: "type" with the value in \
     the format the box shows (for example 2027/01/15, 15:00). A box marked read-only opens a calendar or list when clicked: "open" it, read \
@@ -276,7 +274,7 @@ enum GuideBrain {
     /// 省 token（和 Windows 0.5.5 一样）：只发这一步用得上的规则。ChatGPT 订阅这条路不缓存说明（实测 0），每一步 ~3.7K token 的说明都按原价算。
     /// 网页上不发 Terminal 命令、系统设置链接那几条（目标说的是这台 Mac 自己的事时照发）；没说移动、拖、看板，不发拖动；
     /// 屏幕上没有能填字的框，不发 find；「指给我看」不发填表那一大段、也不要 then；填表那一段里只留屏幕上有的（日期、期间、密码、下拉、勾选框、表格）
-    static func systemFor(mode: GuideMode?, window: String, goal: String, items: [ScreenItem], texts: [FoundText] = []) -> String {
+    static func systemFor(mode: GuideMode?, window: String, goal: String, items: [ScreenItem], texts: [FoundText] = [], verifiedCAD: Bool = false, independent: Bool = false) -> String {
         let doing = mode != .point
         let search = doing && HostAI.canSearch
         let words = items.isEmpty ? texts.prefix(400).map(\.text) : items.prefix(400).map { $0.name + " " + $0.label }
@@ -300,12 +298,31 @@ enum GuideBrain {
         let range = dates && has(#"〜|～|期間|期间|到 ?\d|至|from .{1,30} to|range|開始日|終了日"#)
         let password = any(["password box"]) || has(#"password|passcode|パスワード|密码|密碼|box\.com|drive\.google|dropbox|共有リンク"#)
         let grid = items.contains { !$0.column.isEmpty || $0.kind == "cell" }
-        let drag = has(#"移到|移动|移動|拖|\bdrag|\bmove\b|看板|kanban|列に|\bcolumn\b"#)
+        let cad = doing && verifiedCAD
+        let drag = doing || has(#"移到|移动|移動|拖|\bdrag|\bmove\b|看板|kanban|列に|\bcolumn\b"#)
         // then：只在向导自己做、屏幕上有框或开关时有用（「指给我看」时 AI 不用写）
         let then = doing && (inputs || ticks || dropdowns)
         var out: [String] = []
         var inWork = false
         for line in system.components(separatedBy: "\n") {
+            if independent && !cad && line.hasPrefix("  \"drag\":") {
+                out.append("  \"drag\": In the isolated web page only, for an explicit drag request use visible screenshot pixel endpoints x,y and to_x,to_y with target_id and to_id -1. Never guess. Use open with field double or secondary for explicit double or right click. No desktop events.")
+                continue
+            }
+            if cad && line.hasPrefix("- text:") {
+                out.append(line.replacingOccurrences(of: "- text:", with: "- text: for Tinkercad drag, the exact shape token specified above;"))
+                continue
+            }
+            if cad && line.hasPrefix("  \"drag\":") {
+                out.append("""
+                  "drag": In the requested Tinkercad 3D editor only, propose ONE visible palette-to-workplane drag or resize of a visible handle for local verification. Use screenshot pixel centers x,y and to_x,to_y from top left, target_id and to_id both -1. Put exactly 球 (sphere), 方块 (box), 圆柱 (cylinder), 圆锥 (cone), 圆环 (torus) or 手柄 (resize handle) in text. Explain in say. Never guess hidden endpoints. Inspect each fresh screenshot before continuing. Never repeat an uncertain action. Only report success when the requested parts are visible.
+                Canvas shapes do not need named targets. A missing accessibility label does not prevent a coordinate drag. If a sphere is already selected, reshape it using an outlined square corner. Do not add duplicate spheres or restart the design. Never use read_page to find handles.
+                For placement start on the solid palette thumbnail and release on a clear grid location. For resizing select the object once, inspect the new frame, then drag a square edge handle along its axis or a corner toward the opposite corner to shrink, away to grow. Avoid elevation cones and rotation arrows. For an exact size use a visible dimension field. Never use a shape token to move an existing object. Set done=false and then=[] for each drag.
+                \(PointerRules.delivery(independent: independent))
+                Plan relative sizes and positions first. Build and resize one anchor part before adding others. If making a cat, size the body first, then place the head and paws separately, then ears, eyes, nose and tail. Stop adding parts if shapes pile up. A palette click, copy, zoom or arrow key cannot substitute for resizing. Select the object and locate the square handle. Confirm the outline changed in the requested direction before moving on. Never infer size from the toolbar or claim exact dimensions without visible measurements. If unclear, ask rather than duplicate.
+                """)
+                continue
+            }
             if line.hasPrefix("Working in any app or web page") { inWork = true; if doing { out.append(line) }; continue }
             if line.hasPrefix("- Use -1 for numbers") { inWork = false }
             if inWork {
@@ -417,7 +434,7 @@ enum GuideBrain {
 
     static func nextStep(goal: String, history: [String], window: String, background: Bool = false, covered: Bool = false,
                          shot: GuideShot, texts: [FoundText], mode: GuideMode? = nil, items: [ScreenItem] = [],
-                         stepOf: (Int, Int)? = nil, notes: String? = nil, lean: [ScreenItem]? = nil, hidden: Int = 0) async throws -> GuideStep {
+                         stepOf: (Int, Int)? = nil, notes: String? = nil, lean: [ScreenItem]? = nil, hidden: Int = 0, verifiedCAD: Bool = false, independent: Bool = false) async throws -> GuideStep {
         if !fakeScrolls.isEmpty {
             let dir = fakeScrolls[fakeIndex % fakeScrolls.count]
             fakeIndex += 1
@@ -430,7 +447,7 @@ enum GuideBrain {
                                mode: mode, items: lean ?? items, stepOf: stepOf, notes: notes, hidden: lean == nil ? 0 : hidden)
         if trace { print("---- to AI ----\n" + user) }
         // 省 token：说明只发这一步用得上的规则（日志只记字数）
-        let system = systemFor(mode: mode, window: window, goal: goal, items: items, texts: texts)
+        let system = systemFor(mode: mode, window: window, goal: goal, items: items, texts: texts, verifiedCAD: verifiedCAD, independent: independent)
         guideLog.notice("ask AI: rules \(system.count) of \(Self.system.count) chars, screen \(user.count) chars\(lean == nil ? "" : " (lean: \(hidden) items left out)", privacy: .public), image \(Int(shot.aiSize.width))x\(Int(shot.aiSize.height))")
         requestsForTest += 1
         if var fake = fakeAnswers {
@@ -622,6 +639,7 @@ enum GuideBrain {
         }
         var step = GuideStep(say: say.isEmpty ? "…" : say, target: target, targetText: label, done: done && scroll == nil, openURL: url,
                              kind: kind, choose: kind == .change ? text("choose") : "", confirm: text("confirm"), scroll: scroll)
+        if kind == .open, ["double","secondary"].contains(text("field")) {step.webButton=text("field")}
         step.targetKind = targetKind
         step.item = item
         step.invalidTargetID = id >= 0 && item == nil
@@ -642,9 +660,11 @@ enum GuideBrain {
         }
         // 拖动：拖到哪（单子里的一项，或者一个位置）
         if kind == .drag {
+            step.cadProposal = CADProposal(obj, pixels: shot.aiSize, screen: f)
             let toID = (obj["to_id"] as? NSNumber)?.intValue ?? -1
             let tx = (obj["to_x"] as? NSNumber)?.doubleValue ?? -1, ty = (obj["to_y"] as? NSNumber)?.doubleValue ?? -1
             if toID >= 0, let to = items.first(where: { $0.id == toID }) {
+                step.dragDestination = to
                 step.dragTo = to.appKitFrame
                 step.dragToName = to.name.isEmpty ? to.label : to.name
             } else if tx >= 0, ty >= 0 {
@@ -657,7 +677,7 @@ enum GuideBrain {
         if kind == .sensitive, GuideStep.onlyBecauseAsked(label ?? "") || Asked.full && GuideStep.soft(label ?? "") { step.kind = .change }
         // 同一屏接着要填的几个框（AI 一次给的，最多 5 个，只要「打字」「改」）：向导照着做完再问 AI（和 Windows 0.5.5 一样）
         if kind == .type || kind == .change, let then = obj["then"] as? [[String: Any]] {
-            step.then = Array(then.filter { ["type", "change"].contains((($0["kind"] as? String) ?? "").lowercased()) }.prefix(5))
+            step.then = Array(then.prefix(5).prefix(while: ShortPass.canQueue))
         }
         // 「打字」这一步 AI 写好的字（最多 4000 字）
         if kind == .type { step.text = String(text("text").prefix(4000)) }

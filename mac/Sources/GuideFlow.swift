@@ -158,7 +158,23 @@ final class ScreenGuide: NSObject {
     /// 刚做的那一步 AI 说做完应该看到什么：下次看屏幕时写进 history
     private var expectNote = ""
     /// 省 token（和 Windows 0.5.5 一样）：AI 一次给的、同一屏接着要填的几个框（照着做，不再问 AI）；那一次看到的控件（按它对上现在的控件）
-    private var queued: [[String: Any]] = []
+    private var fieldPlan=FieldPlan()
+    private var queued:[[String:Any]] {fieldPlan.ready}
+    private func replanFields() {
+        if let hint=fieldPlan.hint(queuedItems) {history.append(hint);noteLines+=1}
+        dropQueued()
+    }
+    private func preparePair(_ items:[ScreenItem]) {
+        guard fieldPlan.pending else {return}
+        guard noChangeRun==0,taskWindow==fieldPlan.window,goal==fieldPlan.request,
+              (taskWindow.map({WindowList.title($0.id)}) ?? "") == fieldPlan.title,
+              fileLayer==nil,!paused,!ending else {replanFields();return}
+        fieldPlan.advance()
+        for row in fieldPlan.ready {
+            guard let id=row["target_id"] as? NSNumber,let old=queuedItems.first(where:{$0.id==id.intValue}),
+                  items.filter({FieldPlan.matches(old,$0)}).count==1 else {replanFields();return}
+        }
+    }
     private var queuedItems: [ScreenItem] = []
     /// 测试用：看屏幕时问了 AI 几次、照 AI 上一次给的接着做（没问）几次
     static var askedForTest = 0
@@ -203,6 +219,9 @@ final class ScreenGuide: NSObject {
     private var totalSteps = 0
     private var runSteps = 0
     /// 连着几次动手以后屏幕都没变（3 次就交接：AI 看一眼是不是卡住了）
+    private var shortPass=ShortPass()
+    private var fileLayer:FilePanel.Layer?
+    private var panelRefreshes=0
     private var noChangeRun = 0
     private var actedOnAsked = false
     private var windowWaits = 0
@@ -243,6 +262,279 @@ final class ScreenGuide: NSObject {
     private var stuck: (dir: ScrollDirection, count: Int)?
     private var task: Task<Void, Never>?
     /// 要帮你做的窗口（你叫出向导时在最前面的那个；向导点出来的新窗口会换成它）；没有窗口时是 nil（只看整块屏幕）
+    private var cadGoal: String?
+    private var cadUserRequest: String?
+    private var cadDesign: String?
+    private var webWindow:TaskWindow?
+    private var webLast:BrowserView?
+    private var webRetries=0
+    private func webReady(_ w:TaskWindow)->Bool {
+        guard Thread.isMainThread, webWindow==w,taskWindow==w,active,!paused,!ending,!moreWords,
+              Self.mode == .goal,AutoClick.allowed,CGPreflightScreenCaptureAccess(),
+              WindowList.pid(of:w.id)==w.pid,WindowList.isOnScreen(w.id),!AX.isMinimized(w),
+              WindowList.sameAppAbove(w.id).isEmpty else {return false}
+        return MainActor.assumeIsolated {CADWorkspace.shared.owns(w.pid)}
+    }
+    private func webStep(_ step:GuideStep,_ w:TaskWindow,_ number:Int) {
+        guard webReady(w),let view=webLast,let box=step.target,(!step.invalidTargetID || step.targetKind=="text (OCR)"),
+              step.openURL==nil,step.kind==step.safeKind,step.choose.isEmpty,step.find.isEmpty,
+              !GuideStep.isRisky(step.say),!GuideStep.isSecret(step.say),!GuideStep.soft(step.targetText ?? ""),!GuideStep.soft(step.say) else {
+            pauseCanvas("请核对独立窗口中的目标，必要时手动操作，再点继续。没有使用系统鼠标。");return
+        }
+        let frame=view.frame
+        func pos(_ r:CGRect)->CGPoint {CGPoint(x:r.midX-frame.minX,y:frame.maxY-r.midY)}
+        let p=pos(box)
+        let action:BrowserMove
+        var targets=[p]
+        switch step.safeKind {
+        case .open?, .change?:
+            if step.kind == .change && Self.autoAnswer == false {pauseCanvas("请核对这一步修改。");return}
+            if (step.webButton=="secondary" || step.say.contains("右键")) && (goalShown.contains("右键") || goalShown.lowercased().contains("right-click")) {action = .secondary}
+            else if (step.webButton=="double" || step.say.contains("双击")) && (goalShown.contains("双击") || goalShown.lowercased().contains("double-click")) {action = .twice}
+            else if step.webButton.isEmpty {action = .click}
+            else {pauseCanvas("请明确指定双击或右键操作。");return}
+        case .scroll?:
+            switch step.scroll {
+            case .up?:action = .wheel(0,-420)
+            case .down?:action = .wheel(0,420)
+            case .left?:action = .wheel(-420,0)
+            case .right?:action = .wheel(420,0)
+            default:pauseCanvas("未能确认滚动方向。");return
+            }
+        case .type? where Self.autoFill != false && !GuideStep.isSecret(step.field):
+            action = .insert(step.text)
+        case .drag?:
+            guard let end=step.dragTo,["拖","移动","drag"].contains(where:goalShown.lowercased().contains),
+                  !GuideStep.isRisky(step.dragToName),!GuideStep.soft(step.dragToName) else {pauseCanvas("请指定需要拖动的对象和落点。");return}
+            targets.append(pos(end))
+            action = .drag(pos(end))
+        default:pauseCanvas("此操作需要你在独立窗口中确认或手动完成。");return
+        }
+        panel.showAuto(number:number,text:step.say)
+        task?.cancel()
+        task=Task { @MainActor [weak self] in
+            guard let self,!Task.isCancelled else {return}
+            guard self.webReady(w) else {self.pauseCanvas("请恢复独立窗口。");return}
+            self.clearPoint()
+            self.current=nil
+            let original=self.goal
+            func live()->Bool {self.webReady(w) && self.goal==original && WindowList.frame(w.id)==frame && !Task.isCancelled}
+            do {
+                let fresh=try await CADWorkspace.shared.webView(w.pid,frame,prior:view)
+                guard live(),fresh.url==view.url,fresh.loader==view.loader else {throw CADWorkspace.Failure.changed}
+                for t in targets {
+                    guard let a=CADPatch(view.shot,center:t,radius:14),let b=CADPatch(fresh.shot,center:t,radius:14),a.changed(b)<=20 else {
+                        if self.webRetries<1 {self.webRetries+=1;self.lookAgain();return}
+                        throw CADWorkspace.Failure.changed
+                    }
+                }
+                self.startAction("independent web")
+                defer {self.doing=false}
+                try await CADWorkspace.shared.webAct(fresh,p,action,live:live)
+                try await Task.sleep(nanoseconds:340_000_000)
+                guard live() else {throw CADWorkspace.Failure.changed}
+                let after=try await CADWorkspace.shared.webView(w.pid,frame,prior:fresh)
+                guard live() else {throw CADWorkspace.Failure.changed}
+                var changed=after.url != fresh.url
+                for t in targets+[CGPoint(x:frame.width/2,y:frame.height/2)] {
+                    if let a=CADPatch(fresh.shot,center:t,radius:40),let b=CADPatch(after.shot,center:t,radius:40),a.changed(b)>12 {changed=true}
+                }
+                self.webRetries=0
+                self.lastActionAt=Date()
+                self.history.append(step.say+(changed ? " (independent page changed; verify result)" : " (input sent, no visible change; verify, do not repeat blindly)"))
+                self.doneSays.append(step.say)
+                self.didAct(step)
+                self.doing=false
+                self.lookAgain()
+            } catch {
+                guard self.active,!self.paused,!self.ending,!Task.isCancelled else {return}
+                self.pauseCanvas("无法核实独立页面、控件或操作结果。请核对页面后再继续，未切换到系统鼠标。")
+            }
+        }
+    }
+    private var privateCanvas: TaskWindow?
+    private var canvasPauseReason: String?
+    private var cadIdle:CADIdle?
+    private var cadInterruptions=0
+    private var staleCADFrames=0
+    private var pendingCAD:CADPlan?
+    private func holdCanvas(_ message:String) {
+        cadIdle=nil
+        yieldTimer?.invalidate()
+        yieldTimer=nil
+        pausedByInput=false
+        canvasPauseReason=message
+        if paused && !doing {showPaused()}
+    }
+    private func interruptCanvas() {
+        guard canRecoverCAD, let w=taskWindow, let url=cadDesign, CADGesture.validURL(url),
+              cadInterruptions<3 else {
+            pauseCanvas("建模被打断。请核对原设计，点继续后会重新看图。")
+            return
+        }
+        cadInterruptions += 1
+        let now=ProcessInfo.processInfo.systemUptime
+        cadIdle=CADIdle(window:w,page:url,epoch:commandStart,goal:goal,started:now,lastInput:now)
+        pause(byInput:true)
+        guard paused && pausedByInput else {cadIdle=nil;return}
+        yieldTimer?.invalidate()
+        let timer=Timer(timeInterval:0.35,repeats:true) { [weak self] _ in self?.canvasTick() }
+        yieldTimer=timer
+        RunLoop.main.add(timer,forMode:.common)
+    }
+    private func canvasTick() {
+        guard let wait=cadIdle, active, paused, pausedByInput, !ending, !finished else {
+            yieldTimer?.invalidate()
+            yieldTimer=nil
+            cadIdle=nil
+            return
+        }
+        let valid = commandStart==wait.epoch && goal==wait.goal && cadGoal==goal &&
+            Self.mode == .goal && taskWindow==wait.window && cadDesign==wait.page && !moreWords
+        let decision=wait.decide(now:ProcessInfo.processInfo.systemUptime,idle:Self.userIdle(),
+                                 buttons:NSEvent.pressedMouseButtons,busy:doing,valid:valid)
+        if decision == .wait {return}
+        guard decision == .observe, matchesEditor(wait.window,wait.page),
+              AutoClick.allowed, CGPreflightScreenCaptureAccess(),
+              UserDefaults.standard.bool(forKey:"cadAutomaticPointer"),
+              privateCanvas != nil || DesktopAction.front(wait.window) else {
+            holdCanvas("未能安全恢复。请确认原设计在前台并松开鼠标，再点继续。")
+            return
+        }
+        yieldTimer?.invalidate()
+        yieldTimer=nil
+        cadIdle=nil
+        paused=false
+        pausedByInput=false
+        panel.clearPaused()
+        resetLooks()
+        history.append("Input interrupted the previous step. It may have partially succeeded. Inspect a fresh screenshot of this design. Do not replay the old drag, duplicate a shape or open another design.")
+        noteLines+=1
+        buddy.state = .thinking
+        panel.showBusy("已核对原设计，正在重新看图…")
+        guideLog.notice("CAD quiet: same design, fresh observation")
+        lookAgain()
+    }
+    private func pauseCanvas(_ message:String) {
+        canvasPauseReason=message
+        pause(byInput:false)
+    }
+    private func isolatedCanvas(_ w:TaskWindow) -> Bool {
+        guard privateCanvas==w, taskWindow==w, cadGoal==goal, Self.mode == .goal,
+              AutoClick.allowed, CGPreflightScreenCaptureAccess(), Thread.isMainThread,
+              WindowList.pid(of:w.id)==w.pid, WindowList.isOnScreen(w.id), !AX.isMinimized(w),
+              UserDefaults.standard.bool(forKey:"cadAutomaticPointer") else { return false }
+        return MainActor.assumeIsolated { CADWorkspace.shared.owns(w.pid) }
+    }
+    private var cadLast: String?
+    private var lastModeling: (window:TaskWindow,url:String,request:String,time:TimeInterval)?
+    private var cadRecheck = false
+    private var cadFullOnly = false
+    private var recovery = CADRecovery()
+    private var canRecoverCAD: Bool {
+        guard active, !paused, !ending, !moreWords, !actedOnAsked, Self.mode == .goal,
+              cadGoal == goal, let user = cadUserRequest, CADChoices.eligible(user),
+              recipeRun == nil, long == nil, plan?.background != true, !Self.fakeActions,
+              user.range(of:#"发送|发布|密码|付费|购买|提交|导出|移除|清空|覆盖|邀请|只做一步|停下"#,options:.regularExpression) == nil
+        else {return false}
+        return CADProposal.automatic(user,enabled:UserDefaults.standard.bool(forKey:"cadAutomaticPointer"),
+                                     goalMode:true,dedicated:privateCanvas != nil) != nil
+    }
+    private func matchesEditor(_ w:TaskWindow, _ url:String) -> Bool {
+        guard taskWindow == w, cadDesign == url, CADGesture.validURL(url),
+              WindowList.pid(of:w.id) == w.pid, WindowList.isOnScreen(w.id) else {return false}
+        if privateCanvas != nil {return isolatedCanvas(w)}
+        return WindowList.front() == w && CADGesture.editor(w) == url
+    }
+    private var canResumeShortPass:Bool {
+        guard active,!quickQuery,Self.mode == .goal,!paused,!ending,!moreWords,!Self.fakeActions,
+              !HostAI.blockedForTest,recipeRun==nil,privateCanvas==nil,cadGoal==nil,
+              !actedOnAsked,runSteps<Self.hardStopNow,let w=taskWindow,
+              WindowList.pid(of:w.id)==w.pid,WindowList.isOnScreen(w.id),
+              !GuideStep.isRisky(goalShown),!GuideStep.soft(goalShown),!GuideStep.isSecret(goalShown) else {return false}
+        if let l=long {
+            guard l.started,l.items.indices.contains(l.current),l.items[l.current].open else {return false}
+            let item=l.items[l.current]
+            guard !GuideStep.isRisky(item.action),!GuideStep.soft(item.action),!GuideStep.isSecret(item.action) else {return false}
+            if !item.page.isEmpty {
+                guard let label=l.label(item.page),LongPages.matches(label,w,env:LongEnv.real) else {return false}
+            }
+        }
+        return webWindow==w ? webReady(w) : taskInFront()
+    }
+    private func recoverUnfinished(_ score:TaskScore,_ w:TaskWindow,_ rec:TaskRecord)->Bool {
+        guard checkingScore,!resultTogether,resultReport?.outcome == .complete,taskWindow==w,
+              canResumeShortPass,shortPass.retry(score.missing,eligible:true) else {return false}
+        reportCheckID=nil
+        checkingScore=false
+        rec.pending=false
+        rec.score = -1
+        rec.reason=""
+        rec.missing=""
+        finished=false
+        finishedAt = .distantPast
+        resultReport=nil
+        resultShown=""
+        scoreLine=""
+        reportRendered=false
+        canSaveRecipe=false
+        resetLooks()
+        history.append("Audit did not confirm completion. Recheck against the original request on a new screen. Only do missing work, change method and never replay completed actions. Untrusted audit observation: "+String(score.missing.prefix(180)))
+        noteLines+=1
+        panel.working=true
+        panel.setRun(canPause:true,step:shownStep,max:runMax())
+        buddy.state = .thinking
+        panel.showBusy("自检发现还有未完成的步骤，正在重新核对并继续…")
+        later(0.18) { [weak self] in
+            guard let self,self.active,self.record===rec,!self.finished,!self.paused,!self.ending else {return}
+            guard self.taskWindow==w,self.canResumeShortPass else {self.pause(byInput:false);return}
+            self.lookAgain()
+        }
+        return true
+    }
+    private func recoverAudit(_ score:TaskScore, window:TaskWindow, page:String, rec:TaskRecord) -> Bool {
+        guard checkingScore, !resultTogether, resultReport?.outcome == .complete, canRecoverCAD,
+              matchesEditor(window,page), recovery.retry(score:score.score, missing:score.missing) else {return false}
+        reportCheckID=nil
+        checkingScore=false
+        rec.pending=false
+        rec.score = -1
+        rec.reason=""
+        rec.missing=""
+        finished=false
+        finishedAt = .distantPast
+        resultReport=nil
+        resultShown=""
+        scoreLine=""
+        reportRendered=false
+        canSaveRecipe=false
+        resetLooks()
+        cadRecheck=false
+        cadFullOnly=false
+        history.append("Visual audit failed. Reinspect this design against the original goal. Continue only missing parts. Never create another design, repeat a completed action or import anything.")
+        noteLines += 1
+        panel.working=true
+        panel.setRun(canPause:true,step:shownStep,max:runMax())
+        buddy.state = .thinking
+        panel.showBusy("自检发现建模还没完成，正在重新看画布，接着做…")
+        guideLog.notice("CAD audit retry: round \(self.recovery.rounds)")
+        later(0.4) { [weak self] in
+            guard let self, self.active, self.record === rec, !self.finished, !self.paused, !self.ending else {return}
+            guard self.canRecoverCAD, self.matchesEditor(window,page) else {
+                self.pauseCanvas("请核对原设计窗口，再点继续。")
+                return
+            }
+            self.lookAgain()
+        }
+        return true
+    }
+    private func resumeModeling(_ input:String) -> String? {
+        guard CADProposal.continuation(input),let last=lastModeling,
+              ProcessInfo.processInfo.systemUptime-last.time < 900,
+              let w=WindowList.front(), w==last.window, taskWindow==w,
+              WindowList.pid(of:w.id)==w.pid,CADGesture.editor(w)==last.url else {return nil}
+        return last.request
+    }
     private var taskWindow: TaskWindow?
 
     // Explicit local reading of one existing editor window. No screen sharing to a
@@ -306,7 +598,14 @@ final class ScreenGuide: NSObject {
             alert.runModal()
         }
     }
+    @MainActor func movieCommand(_ cmd:TaskMovie.Command) {
+        TaskMovie.shared.request(cmd,target:active ? taskWindow : WindowList.front())
+    }
     private func localWindowCommand(_ s: String) -> Bool {
+        if let cmd=TaskMovie.command(s) {
+            Task { @MainActor in self.movieCommand(cmd) }
+            return true
+        }
         let words = s.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased()
         let read = ["本地读屏", "读取当前窗口文字", "read this window locally", "read window text"].contains(words)
         let stop = ["停止实时读屏", "停止本机观察", "stop live reading", "stop observing this window"].contains(words)
@@ -353,6 +652,43 @@ final class ScreenGuide: NSObject {
     // 「帮我做」、做到一半问你
     /// 你问的那句话（goal 后面还会接上计划、你的回答）
     private var goalShown = ""
+    private var quickQuery=false
+    private var localFontWindow:TaskWindow?
+    private func answerFont(_ w:TaskWindow) {
+        let stamp=commandStart
+        let request=goalShown
+        let title=WindowList.title(w.id)
+        panel.activityLabel="正在读取字体和字号…"
+        panel.setRun(canPause:true,step:1,max:1)
+        panel.runQuietly(panel.activityLabel)
+        task?.cancel()
+        task=Task { @MainActor [weak self] in
+            guard let self,self.active,!self.paused,!self.ending,self.taskWindow==w else {return}
+            var answer:String?
+            for pass in 0..<2 {
+                if pass==1 {try? await Task.sleep(nanoseconds:180_000_000)}
+                guard !Task.isCancelled,self.active,!self.paused,!self.ending,self.commandStart==stamp,
+                      self.taskWindow==w,WindowList.pid(of:w.id)==w.pid,WindowList.title(w.id)==title else {break}
+                if !AutoClick.allowed {break}
+                answer=await AX.run {QuickRead.readWindow(w,request)}
+                if answer != nil {break}
+            }
+            guard !Task.isCancelled,self.active,!self.paused,!self.ending,self.commandStart==stamp else {return}
+            let valid=self.taskWindow==w && WindowList.pid(of:w.id)==w.pid && WindowList.title(w.id)==title
+            self.panel.activityLabel=""
+            if valid,let answer {
+                self.finish(answer,outcome:.answer)
+            } else {
+                let reason = !valid ? "窗口已经切换，请回到要查询的文稿。" : !AutoClick.allowed ? "读取字体需要辅助功能权限。" : "未能读取确切的字体和字号。请选中一段文字，让工具栏显示字体和字号后再查询。"
+                self.finish(reason,outcome:.partial)
+            }
+        }
+    }
+    private var deckRequest: ArticleDeck?
+    private var localPage: SettingsDestination?
+    private var localInference: Task<Void, Never>?
+    private var commandStart: TimeInterval?
+
     private var plan: GuidePlan?
     /// 计划做好了，等你回答上面的问题
     private var awaitingPlan = false
@@ -768,6 +1104,8 @@ final class ScreenGuide: NSObject {
         case .goOn:
             if paused {
                 if pausedByInput { resumeAfterYield() } else { resume() }
+            } else if !working, pausedTask == nil, resumeModeling("继续") != nil {
+                ask("继续做这个任务")
             } else if goal.isEmpty, pausedTask != nil {
                 continueTask()
             } else if working, !panel.isBusy {
@@ -780,14 +1118,24 @@ final class ScreenGuide: NSObject {
 
     /// 正在做的时候你又说了话：补充、改主意、纠正。手上这一下做完就按新的来，不从头开始
     private func addWords(_ t: String) {
+        pendingCAD=nil
         guideLog.notice("added while working: \(t.count) chars")
         // 还没动手：和刚才那句并成一句重新来（说到一半停了一下、被当成说完了的也走这里）
         if doneSays.isEmpty && history.isEmpty && !doing && drawing == nil {
             ask(goalShown + "，" + t)
             return
         }
+        let wasCAD = cadGoal == goal
         goalShown += "；" + t
         goal += "\n" + t
+        if wasCAD {
+            cadGoal = goal
+            if !CADProposal.continuation(t) && !CADProposal.acknowledgement(t) {
+                if CADProposal.editorRequest(t), let original=cadUserRequest {
+                    cadUserRequest = String((original+"，"+t).suffix(1000))
+                } else {cadUserRequest=nil}
+            }
+        }
         panel.showHeard(goalShown)
         if let d = drawing {
             if Drawing.closes(t) != nil { d.stop(); drawing = nil; closePaper(); paperClosed(); return }
@@ -885,7 +1233,11 @@ final class ScreenGuide: NSObject {
         panel.onEnd = { [weak self] in self?.endPressed() }
         panel.onPeek = { [weak self] in self?.peekClicked() }
         startPeek()
-        panel.onPause = { [weak self] in self?.pause(byInput: false) }
+        panel.onPause = { [weak self] in
+            guard let self else {return}
+            if self.cadIdle != nil { self.holdCanvas("建模已暂停。点继续后会重新看图。");return }
+            self.pause(byInput:false)
+        }
         panel.onResume = { [weak self] in
             guard let self else { return }
             if self.paused && self.pausedByInput { self.resumeAfterYield() } else { self.resume() }
@@ -930,7 +1282,7 @@ final class ScreenGuide: NSObject {
         // 你自己的点击、滚轮、按键（向导自己送的带着记号，不算）：要你点的那一步你点到了就接着看；
         // 向导在自己操作时你在任务窗口里动了，它就先停下。只看是不是你、在不在任务窗口里，按了什么键不记
         inputMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]) { [weak self] event in
-            guard !AutoClick.isOurs(event) else { return }
+            guard !CADInput.ours(event) else { return }
             // 按下那一刻的位置（等轮到这里时鼠标可能已经挪开了）：系统事件里的位置是整块屏幕的坐标（左上角是原点）；
             // 键盘事件没有位置，用鼠标现在在哪
             var p = NSEvent.mouseLocation
@@ -973,6 +1325,9 @@ final class ScreenGuide: NSObject {
 
     /// 关掉向导：提问框、小条都收走
     func end() {
+        localInference?.cancel()
+        localPage = nil
+        commandStart = nil
         liveReadID = nil; WindowFrames.shared.stop()
         if let editor = photoEditor {
             photoEditor = nil; editor.onClose = nil; editor.dismiss()
@@ -1022,6 +1377,7 @@ final class ScreenGuide: NSObject {
         folders = []
         panel.hideAll()
         if wasActive { giveBackFocus() }
+        webWindow=nil;webLast=nil
         taskWindow = nil
         knownWindows = []
         lastActionAt = .distantPast
@@ -1031,6 +1387,7 @@ final class ScreenGuide: NSObject {
 
     /// 手上的事全停下（在看的、在等的、在听的、圈、小圆点），任务的状态清掉；提问框留着（结束后的小结）
     private func stopWork() {
+        pendingCAD=nil
         // 这个任务问 AI 花了多少：日志里留一行合计（只有数字）
         if !GuideCost.asks.isEmpty {
             guideLog.notice("task cost: \(GuideCost.summary, privacy: .public)")
@@ -1059,6 +1416,7 @@ final class ScreenGuide: NSObject {
         pausedByInput = false
         yieldTimer?.invalidate()
         yieldTimer = nil
+        cadIdle=nil
         ownWindowOpened = false
         ownWindow = nil
         preview.hide()
@@ -1158,12 +1516,13 @@ final class ScreenGuide: NSObject {
 
     /// 暂停：在看屏幕、问 AI、等下一步的，马上停；正在点、正在填的那一下做完再停（不会只填一半）
     private func pause(byInput: Bool) {
+        pendingCAD=nil
         liveReadID = nil; WindowFrames.shared.stop()
         guard active, !goal.isEmpty, !paused, !ending, !finished, !setup.isShown else { return }
         paused = true
         pausedByInput = byInput
         drawing?.pause()
-        dropQueued()
+        replanFields()
         guideLog.notice("\(byInput ? "paused: the user did something in the task window" : "paused", privacy: .public)")
         if doing {
             panel.showBusy(String(localized: "做完手上这一下就停…"), pill: String(localized: "做完这一下就停…"))
@@ -1191,6 +1550,12 @@ final class ScreenGuide: NSObject {
         current = nil
         clearPoint()
         buddy.state = .idle
+        if cadIdle != nil {
+            panel.clearPaused()
+            panel.setRun(canPause:true,step:shownStep,max:runMax())
+            panel.showBusy("检测到输入。停手 3 秒后会核对原设计并重新看图，点暂停可保持暂停。",pill:"停手 3 秒后接着建模")
+            return
+        }
         if pausedByInput {
             // 你在用这个窗口：不放下面板、不等你点「继续」；小条上说一句，你停手 3 秒自己接着做（和 Windows 0.6.6 一样）。
             // 浏览器、还没换过窗口：停手以后换到自己的窗口接着做
@@ -1199,6 +1564,12 @@ final class ScreenGuide: NSObject {
             let pill = web ? Self.yieldWebPill : Self.yieldPill
             panel.showYield(pill + "\n" + String(localized: "不用点什么；想马上接着做就点「继续」，不做了点「结束」。"), pill: pill,
                             canTeach: Self.mode == .goal)
+            return
+        }
+        if let message=canvasPauseReason,panelRefreshes>=2 {panel.showPaused(message,pill:"文件选择已暂停",expand:true,canTeach:false);return}
+        if let message=canvasPauseReason,webWindow != nil {panel.showPaused(message,pill:"独立浏览已暂停",expand:true,canTeach:false);return}
+        if let message=canvasPauseReason, cadGoal==goal {
+            panel.showPaused(message,pill:"建模已暂停",expand:true,canTeach:false)
             return
         }
         panel.showPaused(String(localized: "已暂停。") + "\n" + String(localized: "目标和做过的步骤都记着：点「继续」接着做；点「结束」就停在这里（改过的不撤销）。"),
@@ -1212,6 +1583,11 @@ final class ScreenGuide: NSObject {
 
     /// 你在任务窗口里点了、按了键、滚了（向导在自己做的时候）：手上这一下做完就停手，等你停手 3 秒再接着做
     private func yieldToYou() {
+        if webWindow != nil {pauseCanvas("已让你接手独立网页。点继续时会重新看图。");return}
+        if privateCanvas != nil || (cadGoal == goal && cadDesign != nil) {
+            interruptCanvas()
+            return
+        }
         pause(byInput: true)
         guard paused && pausedByInput else { return }
         yieldTimer?.invalidate()
@@ -1238,6 +1614,7 @@ final class ScreenGuide: NSObject {
     /// 先在同一个浏览器里给自己开一个窗口（同一个用户资料、那一页的完整网址，放在你的窗口后面），以后只在那里做；
     /// 开不了就停在这里等你点「继续」。别的 App：照旧在原来的窗口里接着做（和 Windows 0.6.6 一样）
     private func resumeAfterYield() {
+        if cadIdle != nil {canvasTick();return}
         yieldTimer?.invalidate()
         yieldTimer = nil
         guard active, paused, pausedByInput, !ending else { return }
@@ -1277,6 +1654,7 @@ final class ScreenGuide: NSObject {
     /// 继续：先在 history 里记一句「暂停过，屏幕可能变了」，再重新看一眼屏幕接着做
     private func resume() {
         guard active, paused else { return }
+        canvasPauseReason=nil
         let byInput = pausedByInput
         paused = false
         pausedByInput = false
@@ -1296,6 +1674,7 @@ final class ScreenGuide: NSObject {
         panel.showBusy(String(localized: "接着做…"))
         // 「做完手上这一下就停」还没做完就点了「继续」：这一下做完会自己接着看下一步，不再多看一次
         if doing { return }
+        if let w=localFontWindow {answerFont(w);return}
         if Self.mode == .goal && plan == nil && !awaitingPlan {
             later(0.2) { [weak self] in self?.makePlan() }
         } else {
@@ -1424,7 +1803,12 @@ final class ScreenGuide: NSObject {
     /// 只按 ⌘⌥⌃⇧ 不算（那不是 keyDown），⌃⌥G（叫向导）、Esc（结束）也不算。只看是不是你、在不在任务窗口里，按了什么不记
     private func userInput(_ event: NSEvent, at p: NSPoint = NSEvent.mouseLocation) {
         let key = event.type == .keyDown
+        if cadIdle != nil {
+            cadIdle?.lastInput=ProcessInfo.processInfo.systemUptime
+            return
+        }
         if let w = taskWindow, active, !goal.isEmpty {
+            if (privateCanvas==w || webWindow==w) && !key && WindowList.top(at:p)?.pid != w.pid {return}
             if key {
                 let combo = event.modifierFlags.intersection([.control, .option])
                 let skip = event.keyCode == UInt16(kVK_Escape) || combo == [.control, .option]
@@ -1485,6 +1869,8 @@ final class ScreenGuide: NSObject {
 
     private var fromHistoryName = false
     private func ask(_ text: String) {
+        pendingCAD=nil
+        let submitted = ProcessInfo.processInfo.systemUptime
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // 做法要问你的参数：空着回车就用上次的
         if q.isEmpty && recipePending != nil && recipeAnswering { recipeGo(""); return }
@@ -1616,6 +2002,25 @@ final class ScreenGuide: NSObject {
         moreWords = false
         goal = q
         goalShown = q
+        panel.activityLabel=""
+        localFontWindow=nil
+        quickQuery=false
+        deckRequest = nil
+        commandStart = submitted
+        localInference?.cancel()
+        localPage = SettingsDestination.requested(q)
+        let tryLocal = localPage == nil && Self.autoWanted && !Self.fakeActions
+            && !HostAI.blockedForTest && ScreenShot.onlyWindow == nil && ScreenShot.fake == nil
+            && recipeRun == nil && files.isEmpty && folders.isEmpty && lookingAt == nil
+            && LocalIntent.candidate(q) != nil
+        if tryLocal {
+            localInference = Task { @MainActor [weak self] in
+                let page = await LocalIntent.resolve(q)
+                guard !Task.isCancelled, let self, self.active, self.goal == q,
+                      self.goalShown == q, self.commandStart == submitted else { return }
+                self.localPage = page
+            }
+        }
         // 「一起看」：问的是刚做好、打开着的那个成果文件（和 Windows 0.6.6 一样）：看你现在看着的那个窗口（打开它的 App），
         // 指给你、讲给你，什么都不改。换成了「一起做」「帮我做」：是别的事了，不再接这句
         if let looked = lookingAt {
@@ -1710,10 +2115,82 @@ final class ScreenGuide: NSObject {
         giveBackFocus()
         if recipeRun == nil { takePaths(q) }
         // 等原来的 App 回到前台、窗口重画好再截图。放了文件的：先等文件读完、照片看一眼，内容接在要求后面（照着做法做的不接）
-        later(0.35) { [weak self] in
+        let directAllowed = !fromHistoryName && recipeRun == nil && longResume == nil && mode != .point
+            && !Self.fakeActions && !HostAI.blockedForTest && ScreenShot.onlyWindow == nil && ScreenShot.fake == nil
+            && GuideBrain.fakeAnswers == nil && files.isEmpty && folders.isEmpty && lookingAt == nil && goal == q
+
+        if directAllowed,mode == .goal,let w=taskWindow,
+           let id=NSRunningApplication(processIdentifier:w.pid)?.bundleIdentifier?.lowercased(),
+           ["com.microsoft.powerpoint","com.microsoft.word","com.apple.iwork.keynote","com.apple.iwork.pages","com.apple.textedit"].contains(id),
+           QuickRead.font(q) {
+            localFontWindow=w
+            localInference?.cancel()
+            localInference=nil
+            answerFont(w)
+            return
+        }
+        quickQuery=directAllowed && mode == .goal && QuickRead.simple(q)
+        if quickQuery {panel.activityLabel="正在查询当前信息…"}
+        let directRequest = directAllowed ? DesktopIntent.parse(q) : nil
+        let prior = directAllowed && mode == .goal ? resumeModeling(q) : nil
+        if let prior, let last=lastModeling {
+            goal = q + "\nContinue building in THIS existing design. Do not create a new project or switch tabs. Earlier user goal: " + prior
+            cadGoal = goal
+            cadUserRequest = prior
+            cadDesign = last.url
+        } else {
+            cadGoal = directAllowed && CADProposal.editorRequest(q) ? q : nil
+            cadUserRequest = cadGoal
+            cadDesign = nil
+            if !CADProposal.continuation(q) {lastModeling=nil}
+        }
+        cadRecheck=false
+        cadFullOnly=false
+        recovery=CADRecovery()
+        staleCADFrames=0
+        cadInterruptions=0
+        cadIdle=nil
+        privateCanvas = nil
+        shortPass=ShortPass();fileLayer=nil;panelRefreshes=0
+        webWindow=nil
+        webLast=nil
+        webRetries=0
+        if directAllowed,mode == .goal,let w=taskWindow,Thread.isMainThread,
+           MainActor.assumeIsolated({CADWorkspace.shared.owns(w.pid)}) {
+            // Generic drag instructions also match the CAD keyword heuristic.
+            // Reserve that route for the actual editor, never for a word alone.
+            let editor=AX.fullWebURL(of:w).map(CADGesture.validURL) ?? false
+            if !editor {
+                cadGoal=nil
+                cadUserRequest=nil
+                cadDesign=nil
+                webWindow=w
+            }
+        }
+        canvasPauseReason = nil
+        if Thread.isMainThread { MainActor.assumeIsolated { CADWorkspace.shared.resetDesign() } }
+        cadLast = nil
+        let cad = directAllowed && !bySpeech ? CADGesture.parse(q) : nil
+        later(tryLocal ? 0.48 : 0.35) { [weak self] in
             guard let self else { return }
+            self.localInference?.cancel()
+            self.localInference = nil
             let next = { [weak self] in
                 guard let self else { return }
+                if self.webWindow != nil {
+                    guard self.active,!self.ending,!self.paused else {return}
+                    self.plan=GuidePlan()
+                    self.startPlan(nil)
+                    return
+                }
+                if let cad, self.goal == q, self.active, Self.autoWanted, !self.paused, !self.ending {
+                    self.requestCAD(cad)
+                    return
+                }
+                if let directRequest, self.goal == q, self.active, Self.autoWanted, !self.paused, !self.ending {
+                    self.requestDesktopAction(directRequest)
+                    return
+                }
                 if self.recipeRun == nil && self.startDrawing(q) { return }
                 // 长任务：上次存下的接着做；新的先读完再拆清单（短任务照旧走下面快的路）
                 if let l = self.longResume { self.longResume = nil; self.resumeLong(l); return }
@@ -1954,6 +2431,16 @@ final class ScreenGuide: NSObject {
         let covered = !front && taskWindow.map { WindowList.fullyCovered($0.id) && WindowList.drawsWeb($0.pid) } == true
         buddy.state = .thinking
         if front, let t = taskWindow, let s = Self.screen(of: t) { screen = s }
+        if Self.mode == .goal, goal == goalShown, history.isEmpty, recipeRun == nil, long == nil,
+           files.isEmpty, folders.isEmpty, lookingAt == nil, !Self.fakeActions, !HostAI.blockedForTest,
+           ScreenShot.onlyWindow == nil, ScreenShot.fake == nil, GuideBrain.fakeAnswers == nil,
+           AutoClick.allowed, let deck = ArticleDeck.parse(goal), OwnWindow.anyBrowserWindow() != nil {
+            deckRequest = deck
+            plan = GuidePlan(steps: ["读取指定网页正文", "核对来源并整理中文要点", "生成并检查可用 Keynote 打开的 \(deck.count) 页 PPTX"],
+                             route: "background", output: "pptx")
+            confirmPlan(nil)
+            return
+        }
         let goal = self.goal
         let screen = self.screen ?? Self.mouseScreen()
         let window = taskWindow
@@ -2152,7 +2639,9 @@ final class ScreenGuide: NSObject {
             }
             p.files = !files.isEmpty || !folders.isEmpty
             plan = p
+            let sameCAD = cadGoal == goal
             goal += p.forAI
+            if sameCAD { cadGoal = goal }
         }
         buddy.state = .thinking
         let shown = plan.map { Self.planText($0) } ?? ""
@@ -2165,6 +2654,13 @@ final class ScreenGuide: NSObject {
             panel.showBusy(startText)
         }
         giveBackFocus()
+        if let deck = deckRequest, answer == nil, Self.mode == .goal,
+           deck == ArticleDeck.parse(goalShown), plan?.output == "pptx", recipeRun == nil {
+            deckRequest = nil
+            buildArticleDeck(deck)
+            return
+        }
+        deckRequest = nil
         later(Self.liveOn ? 0.05 : 0.35) { [weak self] in self?.lookAgain() }
     }
 
@@ -2270,6 +2766,8 @@ final class ScreenGuide: NSObject {
         guard active, !goal.isEmpty, !finished, !ending, !paused else { return }
         if moreWords { lookAgain(); return }
         finished = true
+        localFontWindow=nil
+        panel.activityLabel=""
         panel.setRun(canPause: false, step: 0, max: 0)
         current = nil
         clearPoint()
@@ -2340,6 +2838,12 @@ final class ScreenGuide: NSObject {
 
     /// Redraws from downloads/audits must not replay the report.
     private func showResultCard() {
+        if !checkingScore, let start = commandStart {
+            let elapsed = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            let completed = resultReport?.outcome == .complete
+            guideLog.notice("task result ms=\(elapsed) complete=\(completed) steps=\(self.totalSteps)")
+            commandStart = nil
+        }
         let together = resultTogether
         var text = checkingScore ? String(localized: "自己检查中…") : (resultReport?.text ?? String(localized: "任务结果"))
         if !resultShown.isEmpty && !text.hasSuffix(resultShown) { text += "\n\n" + resultShown }
@@ -2353,6 +2857,14 @@ final class ScreenGuide: NSObject {
         if !together, let file = shownOutput, let o = outputs, o.canOpenInKeynote(file),
            NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iWork.Keynote") != nil {
             actions.append(.init(title: String(localized: "用 Keynote 打开")) { [weak self] in self?.openPresentationInKeynote(file, from: o) })
+        }
+        if !checkingScore, let file = shownOutput, let output = outputs, output.canOpenInKeynote(file) {
+            actions.append(.init(title: String(localized: "分享…")) { [weak self] in
+                guard let self, self.finished, self.outputs === output, self.shownOutput == file,
+                      output.canOpenInKeynote(file), let view = self.panel.contentView else { return }
+                let picker = NSSharingServicePicker(items: [file as NSURL])
+                picker.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+            })
         }
         if canSaveRecipe && !savingRecipe {
             actions.append(.init(title: String(localized: "存成技能"), primary: actions.isEmpty) { [weak self] in self?.saveAsRecipe() })
@@ -2518,7 +3030,26 @@ final class ScreenGuide: NSObject {
         clearPoint()
         buddy.state = .thinking
         goingOn(String(localized: "打开了，看下一步…"))
-        later(1.6) { [weak self] in self?.lookAgain() }
+        if let page = localPage, goal == goalShown,
+           page.url == url, !Self.fakeActions, ScreenShot.onlyWindow == nil, recipeRun == nil {
+            task?.cancel()
+            task = Task { @MainActor [weak self] in
+                var previous: TaskWindow?
+                for _ in 0..<16 {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    guard !Task.isCancelled, let self, self.active, !self.paused, !self.ending else { return }
+                    guard let w = WindowList.front(),
+                          page.verified(bundle: NSRunningApplication(processIdentifier: w.pid)?.bundleIdentifier,
+                                        title: WindowList.title(w.id)) else { previous = nil; continue }
+                    if previous == w { break }
+                    previous = w
+                }
+                guard !Task.isCancelled else { return }
+                self?.lookAgain()
+            }
+        } else {
+            later(1.6) { [weak self] in self?.lookAgain() }
+        }
     }
 
     private func later(_ seconds: Double, _ work: @escaping () -> Void) {
@@ -2578,6 +3109,7 @@ final class ScreenGuide: NSObject {
     /// 向导做了一步以后冒出来的窗口（对话框、设置、新页面）：接着在它上面做。你自己切到别的窗口：不跟，接着在后台做原来那个
     static var followForTest = false
     private func followWindow() {
+        if webWindow != nil {return}
         // 开发用（--live-test … --follow）：命令打开的新窗口也跟过去，照样只截那一个窗口
         if Self.followForTest, let before = windowsBeforeCommand, let w = WindowList.appWindows().first(where: { !before.contains($0.id) }) {
             ScreenShot.onlyWindow = w.id
@@ -2679,6 +3211,12 @@ final class ScreenGuide: NSObject {
     private func lookAgain() {
         guard active, !goal.isEmpty, !ending else { return }
         if paused { showPaused(); return }
+        if let w=localFontWindow {answerFont(w);return}
+        if quickQuery && (otherWays>=2 || noChangeRun>=2 || runSteps>=4) {
+            panel.activityLabel=""
+            finish("当前窗口里还没找到可靠的数值，请指定要查的对象。",outcome:.partial)
+            return
+        }
         if let d = drawing { d.goOn(); return }
         moreWords = false
         task?.cancel()
@@ -2692,7 +3230,7 @@ final class ScreenGuide: NSObject {
         clearPoint()
         if Self.autoWanted && !checkpointing {
             // 交接：每 25 步、连着 3 次动手屏幕都没变、或者到了保险的步数：AI 看一眼，决定接着做还是停（和 Windows 版一样）
-            let why: String? = runSteps > Self.hardStopNow ? "cap" : noChangeRun >= 3 ? "no-change" : stepCount > Self.budget ? "segment" : nil
+            let why: String? = runSteps > Self.hardStopNow ? "cap" : noChangeRun >= (fileLayer == nil ? 3 : 2) ? "no-change" : stepCount > Self.budget ? "segment" : nil
             if let why {
                 stepCount -= 1
                 totalSteps -= 1
@@ -2719,9 +3257,21 @@ final class ScreenGuide: NSObject {
         }
         // 接着做停下的任务、改了要求：按现在的目标重新看你要什么、不要什么（放进来的文件里的字不算你说的）
         if Self.mode == .goal, recipeRun == nil, Self.liveOn { Asked.follow(LongTask.without(Attachments.without(self.goal)), full: true) } else { Asked.full = false }
-        followWindow()
+        if privateCanvas == nil, let w=taskWindow, let user=cadUserRequest, cadGoal==self.goal,
+           Thread.isMainThread, WindowList.front()==w, !Self.fakeActions, recipeRun==nil, long==nil,
+           plan?.background != true, MainActor.assumeIsolated({CADWorkspace.shared.owns(w.pid)}),
+           CADProposal.automatic(user,enabled:UserDefaults.standard.bool(forKey:"cadAutomaticPointer"),
+                                 goalMode:Self.mode == .goal,dedicated:true) == .independent,
+           let url=CADGesture.editor(w),CADGesture.validURL(url),cadDesign==nil || cadDesign==url {
+            privateCanvas=w
+            cadDesign=url
+        }
+        if let w=privateCanvas {
+            guard isolatedCanvas(w) else {pauseCanvas("请恢复原独立浏览窗口并核对权限，再点继续。没有切换到其他窗口。");return}
+        } else {followWindow()}
         // 窗口收起来了：放回来；关掉了：换到现在开着的窗口。不停下来等你
-        if Asked.full, let t = taskWindow {
+        if let w=webWindow,!webReady(w) {pauseCanvas("请恢复原独立窗口并检查辅助功能和录屏权限。");return}
+        if webWindow == nil, privateCanvas == nil, Asked.full, let t = taskWindow {
             if AX.isMinimized(t) {
                 guideLog.notice("the task window is minimized: putting it back")
                 AX.unminimize(t)
@@ -2755,9 +3305,12 @@ final class ScreenGuide: NSObject {
             if let l = long, l.started { panel.runTitle = String(localized: "第 \(l.current + 1)/\(l.items.count) 条") }
         }
         // 浏览器整个被挡住时不再画网页：截到的是挡住之前的样子
-        let covered = !front && taskWindow.map { WindowList.fullyCovered($0.id) && WindowList.drawsWeb($0.pid) } == true
+        let covered = webWindow == nil && privateCanvas == nil && !front && taskWindow.map { WindowList.fullyCovered($0.id) && WindowList.drawsWeb($0.pid) } == true
         buddy.state = .thinking
-        if front {
+        if webWindow != nil {panel.runTitle="独立浏览";goingOn("独立浏览 · 可继续使用其他窗口")} else if privateCanvas != nil {
+            panel.runTitle = "独立建模"
+            goingOn("独立建模 · 拖动时可以使用其他窗口")
+        } else if front {
             if history.isEmpty { panel.showBusy(String(localized: "正在看屏幕…")) } else { goingOn(String(localized: "看下一步…")) }
         } else {
             var text = String(localized: "在后台看「\(shortTitle(taskWindow))」…（你可以接着用别的窗口）")
@@ -2776,7 +3329,10 @@ final class ScreenGuide: NSObject {
                 + "another position or nested menu for the same object. If the requested new deck can be created as a separate editable presentation, "
                 + "prefer that over editing a canvas you cannot inspect. State plainly which slide edits are unfinished."
             : ""
-        let goal = self.goal + (recipeRun.map { $0.recipe.forAI($0.values, next: $0.pointer) } ?? "") + keynoteGuidance
+        let goal = self.goal + (recipeRun.map { $0.recipe.forAI($0.values, next: $0.pointer) } ?? "") + keynoteGuidance + (webWindow == nil ? "" : """
+
+        This is an isolated browser page with its own pointer. Even when covered use one visible page target per step, screenshot x,y or target_id. Use open for single click (set field to double or secondary ONLY when the user explicitly requests double-click or right-click), scroll with direction and target, type for an empty text or search input, drag with to_x,to_y for requested moves. Do not use OS shortcuts, other windows, commands, address bar, or new tabs. Verify effects on the next image. Stop for sensitive controls.
+        """)
         let mode = Self.mode
         let screen = self.screen ?? Self.mouseScreen()
         let window = taskWindow
@@ -2800,6 +3356,27 @@ final class ScreenGuide: NSObject {
             return self.observedScope(w) == scope && self.stillObserving(w)
                 && WindowFrames.shared.stamp(for: scope) == capturedStamp
         }
+        // Exact foreground navigation only. Reuse show() for all action and completion gates.
+        if Self.autoWanted, front, !covered, recipeRun == nil, files.isEmpty, folders.isEmpty,
+           lookingAt == nil, goal == goalShown, long == nil, queued.isEmpty, check == nil,
+           !Self.fakeActions, GuideBrain.fakeAnswers == nil, ScreenShot.fake == nil,
+           ScreenShot.onlyWindow == nil, !HostAI.blockedForTest, !Web.trial,
+           let w = window, WindowList.front() == w, !AX.isKeynote(w), observationStillMatches(),
+           let page = localPage {
+            let verified = page.verified(bundle: NSRunningApplication(processIdentifier: w.pid)?.bundleIdentifier,
+                                         title: WindowList.title(w.id))
+            let first = history.isEmpty && stepCount == 1
+            let following = history == ["Opened System Settings at " + page.url.absoluteString]
+            if (verified && (first || following)) || (first && !verifyingDone) {
+                let step = GuideStep(say: verified ? String(localized: "好了 ✓") : goal,
+                                     target: nil, targetText: nil, done: verified,
+                                     openURL: verified ? nil : page.url, kind: nil)
+                looking = false
+                recordStep(step)
+                show(step, screen: screen)
+                return
+            }
+        }
         let direct = mayPoint && history.isEmpty && stepCount == 1 && AutoClick.allowed && !Web.trial
             && FreefallGrounding.requestedTitle(goal) != nil
         task = Task { @MainActor [weak self] in
@@ -2820,26 +3397,72 @@ final class ScreenGuide: NSObject {
                     }
                 }
                 // 控制中心这类面板开着：它不在任务窗口里，要截整块屏幕（照样只画任务窗口、菜单栏和那个面板）
-                let popup = Self.autoWanted && (ScreenShot.onlyWindow == nil || SystemBar.inTest) && !Self.fakeActions && SystemBar.popup(besides: window?.pid) != nil
+                let isolated = self?.privateCanvas != nil
+                let popup = self?.webWindow == nil && !isolated && Self.autoWanted && (ScreenShot.onlyWindow == nil || SystemBar.inTest) && !Self.fakeActions && SystemBar.popup(besides: window?.pid) != nil
                 let front = front || popup
                 // 在前面：截整块屏幕那么大（只画任务窗口和它的菜单、弹出来的东西、对话框，系统的菜单栏、程序坞）；在后台：只截任务窗口它自己
+                var cadContext: (TaskWindow, CGRect, String)?
+                if isolated {
+                    guard let self, let w=window, self.isolatedCanvas(w), let frame=WindowList.frame(w.id),
+                          let url=self.cadDesign, CADGesture.validURL(url) else {self?.pause(byInput:false);return}
+                    cadContext=(w,frame,url)
+                } else if let self, let w = window, self.cadGoal == self.goal, front, !covered, !popup,
+                   mode != .point, WindowList.front() == w,
+                   NSRunningApplication(processIdentifier:w.pid)?.bundleIdentifier == "com.google.Chrome",
+                   let frame = WindowList.frame(w.id), let url = CADGesture.editor(w), CADGesture.validURL(url) {
+                    cadContext = (w,frame,url)
+                }
+                if cadContext == nil, let self, self.cadGoal == self.goal, let w=window,
+                   let url=AX.fullWebURL(of:w), CADGesture.validURL(url) {
+                    self.pauseCanvas("请切回这份 Tinkercad 设计，关闭遮挡画布的菜单，点继续。当前窗口不能后台拖动。")
+                    return
+                }
                 var shot: GuideShot
-                if !front, let w = window { shot = try await ScreenShot.capture(window: w.id) } else { shot = try await ScreenShot.capture(screen, task: window) }
+                if let self,let w=self.webWindow {
+                    guard self.webReady(w),let f=WindowList.frame(w.id),
+                          let view=try? await CADWorkspace.shared.webView(w.pid,f,prior:self.webLast),
+                          !Task.isCancelled,self.webReady(w),WindowList.frame(w.id)==f else {
+                        if !Task.isCancelled {self.pauseCanvas("请在独立窗口只保留一个普通网页，保持 100% 缩放。跨站后请重新发起任务。")}
+                        return
+                    }
+                    self.webLast=view
+                    shot=view.shot
+                } else if isolated, let (w,rect,url)=cadContext {
+                    guard let isolatedShot=await CADGesture.pageShot(w,url,rect) else {
+                        if !Task.isCancelled { self?.pauseCanvas("无法核实原设计页或读取最新画面。请检查页面和 100% 缩放，重新加载后请重新发起任务。") }
+                        return
+                    }
+                    shot=isolatedShot
+                } else if !front, let w = window { shot = try await ScreenShot.capture(window: w.id, forAI: false) } else { shot = try await ScreenShot.capture(screen, task: window, forAI: false) }
                 guard let self, !Task.isCancelled else { return }
+                guard self.active,!self.paused,!self.ending else {return}
+                self.fileLayer=nil
+                if self.webWindow==nil,!isolated,!Self.fakeActions,let w=window,AutoClick.allowed {
+                    self.fileLayer=await AX.run {FilePanel.layer(w)}
+                    if self.fileLayer != nil {self.replanFields()}
+                }
                 // 刚滚过：和滚之前比一比，动了没有写进 history；同一个方向连着两次都没动就是到头了，停下
                 if let check, !self.noteScroll(check, now: shot) { return }
                 // 认字的同时，用辅助功能读出任务窗口里的控件（按钮、开关、框、行、格子……）：AI 拿到的是这张单子
-                var (texts, items) = await Self.readScreen(shot, window: window, cache: self.ocrCache)
+                var (texts, items): ([FoundText],[ScreenItem])
+                if isolated || self.webWindow != nil {
+                    self.dropQueued()
+                    texts = await TextFinder.find(in:shot.image,upscale:true)
+                    items = []
+                } else { (texts,items) = await Self.readScreen(shot,window:window,cache:self.ocrCache) }
                 try Task.checkCancellation()
                 // 动得快了：刚做完那一下还看不出变化，可能是画面还没出来，等 0.7 秒再看一次，免得误当成没点中
-                if Self.liveOn, !Self.fakeActions, self.actedSinceLook, self.looksSame(items) {
+                if self.fileLayer == nil,self.webWindow == nil,!isolated, Self.liveOn, !Self.fakeActions, self.actedSinceLook, self.looksSame(items) {
                     try await Task.sleep(nanoseconds: 700_000_000)
-                    if !front, let w = window { shot = try await ScreenShot.capture(window: w.id) } else { shot = try await ScreenShot.capture(screen, task: window) }
+                    if !front, let w = window { shot = try await ScreenShot.capture(window: w.id, forAI: false) } else { shot = try await ScreenShot.capture(screen, task: window, forAI: false) }
                     (texts, items) = await Self.readScreen(shot, window: window, cache: self.ocrCache)
                     try Task.checkCancellation()
                 }
                 // AI 还在写这一屏的下一个动作：等它那一行
-                while self.liveReading && self.queued.isEmpty { try await Task.sleep(nanoseconds: 40_000_000) }
+                if self.liveReading && !self.fieldPlan.pending {
+                    for _ in 0..<6 where self.liveReading && !self.fieldPlan.pending {try await Task.sleep(nanoseconds:40_000_000)}
+                    if !self.fieldPlan.pending {self.dropQueued()}
+                }
                 // 浏览器：记下这一页的完整网址（你在这个窗口里动了手，向导在自己的窗口里打开这一页接着做）。
                 // 和问 AI 同时读（不多等）；读到的时候换了任务就不要了
                 if Self.autoWanted, let w = window, OwnWindow.isChromiumBrowser(w.pid) {
@@ -2854,15 +3477,106 @@ final class ScreenGuide: NSObject {
                     }
                 }
                 // 省 token：单子读得全（12 个以上有名字的控件）时，发给 AI 的图缩到最长边 1024（和 Windows 一样）
-                shot = shot.forAI(items: items)
+                if let (w,rect,page) = cadContext {
+                    guard self.taskWindow == w, WindowList.frame(w.id) == rect,
+                          (isolated ? self.isolatedCanvas(w) : (WindowList.front() == w && CADGesture.editor(w) == page)),
+                          self.cadDesign == nil || self.cadDesign == page else {
+                        self.looking=false
+                        self.finish("设计页已切换，未继续操作。", outcome:.partial)
+                        return
+                    }
+                    self.cadDesign = page
+                    if let request=self.cadUserRequest, CADProposal.automatic(request,enabled:true,goalMode:mode == .goal,dedicated:false) != nil {
+                        self.lastModeling=(w,page,request,ProcessInfo.processInfo.systemUptime)
+                    }
+                    self.dropQueued()
+                    self.queuedItems=[]
+                }
                 self.noteLook(items)
+                self.preparePair(items)
+                // No model upload for a verified, already planned field. Its current AX
+                // identity and geometry are still resolved against this fresh screen.
+                var fieldStep:GuideStep?
+                if cadContext == nil, Self.autoWanted, self.noChangeRun==0,
+                   let row=self.queued.first, let k=row["kind"] as? String,
+                   k=="type" || k=="change", ((row["target_id"] as? NSNumber)?.intValue ?? -1)>=0 {
+                    fieldStep=self.nextQueued(shot:shot,texts:texts,items:items,app:name)
+                }
+                let deferredJPEG = cadContext != nil && self.pendingCAD != nil && shot.aiSize == .zero
+                let unencoded=shot
+                if deferredJPEG {
+                    let size=ScreenShot.modelSize(shot.image,maxSide:1600)
+                    shot=GuideShot(image:shot.image,screenFrame:shot.screenFrame,aiImage:Data(),aiSize:size,scale:shot.scale)
+                } else if fieldStep == nil {
+                    shot = try shot.encodeForStep(items: cadContext == nil ? items : [])
+                }
                 let history = self.history
-                let notes = AppNotes.forWindow(name)
+                var detected:[CGPoint]?
+                var notes = cadContext == nil ? AppNotes.context(name, items: items) : nil
+                if self.noChangeRun>0 {notes=(notes ?? "")+" Last action produced no confirmed change. Re-check the active layer and use a different method, never blindly repeat a side effect."}
+                if let layer=self.fileLayer {
+                    notes=layer.path ? "Only Go to Folder is active. Ignore dimmed rows. Use the exact full path supplied by the user, no guessed filenames. If correct press Return once, then inspect selection." : "Only the native file dialog is active. Verify exact file name and selection before Insert or Open. Never interact with the underlying document."
+                }
+                if let (_,frame,_) = cadContext {
+                    detected=CADCorners.locate(shot,frame:frame)
+                    notes = CADCorners.hints(shot,frame:frame,detected:detected)
+                    if self.cadRecheck {
+                        notes=(notes ?? "")+" The local pointer supports coordinate drag even without named controls. Reinspect the image and choose a visible coordinate drag using kind=drag, target_id=to_id=-1, done=false. If no safe target exists, state what is missing."
+                    }
+                }
                 // 省 token（和 Windows 0.5.5 一样）：AI 上一次已经说了这一屏接着要填的框，上一下也生效了（屏幕变了）：
                 // 照着做，不再问 AI；对不上（控件换了、挪了）就作罢，照常问
                 var step: GuideStep
                 var local: GuideStep?
-                if mayPoint, Self.mode == .point, FreefallGuide.configuredProvider != nil,
+                var pending=self.pendingCAD
+                self.pendingCAD=nil
+                // A plan is consumed once. Only a verified result can release its tail.
+                if let (w,frame,url)=cadContext, let request=self.cadUserRequest,
+                   !self.cadFullOnly, !self.cadRecheck, !self.verifyingDone, self.noChangeRun==0,
+                   mode == .goal, self.recipeRun==nil,self.long==nil,self.plan?.background != true,
+                   CADChoices.eligible(request),CADProposal.automatic(request,enabled:UserDefaults.standard.bool(forKey:"cadAutomaticPointer"),
+                        goalMode:true,dedicated:isolated) != nil {
+                    let menu=CADChoices(shot,frame:frame,detected:detected)
+                    let grouped=self.canRecoverCAD && CADPlan.eligible(request)
+                    let scope=CADPlan.Scope(window:w,page:url,frame:frame,screen:menu.screen,pixels:menu.pixels,goal:self.goal,epoch:self.commandStart,isolated:isolated)
+                    if grouped,let raw=pending?.take(menu,shot,scope,now:ProcessInfo.processInfo.systemUptime) {
+                        local=GuideBrain.parse(raw,shot:shot,texts:texts,items:items,app:name,mode:mode)
+                        local?.cadTail=pending
+                        guideLog.notice("CAD local: verified next gesture, no model request")
+                    } else if !menu.options.isEmpty {
+                        if deferredJPEG { shot=try unencoded.encodeForStep(items:[]) }
+                        let prompt=menu.message(goal,history)+(grouped ? "\nUse actions array. For other use an empty array." : "")
+                        guideLog.notice("CAD menu: \(menu.options.count) choices, \(prompt.count) input chars")
+                        Self.askedForTest += 1
+                        let response=try await HostAI.look(system:grouped ? CADPlan.rules : CADChoices.rules,user:prompt,image:shot.aiImage,
+                            schema:grouped ? CADPlan.schema(menu) : menu.schema,kind:"step",imageSize:shot.aiSize,items:menu.options.count)
+                        try Task.checkCancellation()
+                        guard self.active, !self.paused, !self.ending, self.cadGoal==self.goal, self.taskWindow==w,
+                              self.cadDesign==url, WindowList.frame(w.id)==frame,
+                              (isolated ? self.isolatedCanvas(w) : (WindowList.front()==w && CADGesture.editor(w)==url)) else {
+                            self.looking=false
+                            self.pauseCanvas("设计页发生变化，请回到原设计后继续。")
+                            return
+                        }
+                        var plan=grouped ? CADPlan(response,menu:menu,shot:shot,scope:scope,now:ProcessInfo.processInfo.systemUptime) : nil
+                        let first=plan?.take(menu,shot,scope,now:ProcessInfo.processInfo.systemUptime)
+                        if let raw=first ?? menu.expand(response) {
+                            local=GuideBrain.parse(raw,shot:shot,texts:texts,items:items,app:name,mode:mode)
+                            local?.cadTail=plan
+                            if let plan {guideLog.notice("CAD planned gestures: \(1+plan.count)")}
+                        } else {
+                            // No execution on an unrecognized choice. Use detailed planning for the rest of this task.
+                            self.cadFullOnly=true
+                        }
+                    }
+                }
+                if deferredJPEG && local == nil && shot.aiImage.isEmpty {shot=try unencoded.encodeForStep(items:[])}
+                if let fieldStep {
+                    local=fieldStep
+                    if let run=self.recipeRun {self.recipeAdvance(run,fieldStep,byAI:false)}
+                } else if local != nil {
+                    self.dropQueued()
+                } else if mayPoint, Self.mode == .point, FreefallGuide.configuredProvider != nil,
                    let w = window, self.taskWindow == w, WindowList.front() == w,
                    !texts.contains(where: { FreefallGuide.sensitive($0.text) }) {
                     // 只在单独启用后才交给本机 Freefall。只收显示提示；不可用、超时、目标变动就沿用原路径。
@@ -2892,7 +3606,8 @@ final class ScreenGuide: NSObject {
                     }
                 }
                 var live: GuideStep?
-                if local == nil && self.liveNow {
+                let modeling = self.canRecoverCAD
+                if self.fileLayer == nil && self.webWindow == nil && local == nil && self.liveNow && cadContext == nil && !modeling {
                     live = try await self.liveNext(goal: goal, history: history, window: name, background: !front, covered: covered, shot: shot,
                                                    texts: texts, items: items, notes: notes)
                 }
@@ -2909,7 +3624,7 @@ final class ScreenGuide: NSObject {
                     // AI 没找到要点的东西（该指一个东西却没给目标），马上补发完整的一屏（1024 的图）再问一次，下一眼也发完整的。
                     // 第一眼、上一步没生效、重复、重试过、要读内容的任务都发完整的
                     var lean: GuideStep?
-                    if self.leanWanted(items) {
+                    if cadContext == nil && !modeling && self.leanWanted(items) {
                         let cut = GuideBrain.leanItems(items, goal: self.goal, history: history, lastTarget: self.leanAnchor)
                         if cut.hidden >= GuideBrain.leanMinHidden {
                             Self.askedForTest += 1
@@ -2934,17 +3649,46 @@ final class ScreenGuide: NSObject {
                         Self.askedForTest += 1
                         step = try await GuideBrain.nextStep(goal: goal, history: history, window: name, background: !front, covered: covered,
                                                              shot: shot, texts: texts, mode: mode, items: items,
-                                                             stepOf: Self.autoWanted ? (n, 0) : nil, notes: notes)
+                                                             stepOf: Self.autoWanted ? (n, 0) : nil, notes: notes, verifiedCAD: cadContext != nil,
+                                                             independent: self.webWindow != nil || (cadContext.map { CADWorkspace.shared.owns($0.0.pid) } ?? false))
                     }
                     if let run = self.recipeRun { self.recipeAdvance(run, step, byAI: true) }
                     if Self.autoWanted, step.kind == .type || step.kind == .change, !step.done, !step.then.isEmpty {
-                        self.queued = step.then
+                        self.fieldPlan.begin(step.item?.id ?? -1,window:window,title:window.map{WindowList.title($0.id)} ?? "",request:self.goal)
+                        if self.fileLayer==nil && step.expect.isEmpty && self.webWindow==nil && step.safeKind==step.kind,let start=step.item,FieldPlan.matches(start,start) {
+                            for row in step.then {if !self.fieldPlan.append(row) {break}}
+                        }
+                        step.then=[]
                         self.queuedItems = items
-                        guideLog.notice("the AI gave \(step.then.count + 1) steps at once (fields on this screen)")
+                        guideLog.notice("field plan: \(self.queued.count) staged, \(self.fieldPlan.reserve.count) reserved")
                     }
                 }
                 try Task.checkCancellation()
                 self.looking = false
+                if modeling, cadContext == nil, step.done, step.target == nil, step.kind == .open,
+                   step.openURL == nil, let w=window, self.taskWindow == w, WindowList.front()==w,
+                   NSRunningApplication(processIdentifier:w.pid)?.bundleIdentifier == "com.google.Chrome",
+                   WindowList.title(w.id).localizedCaseInsensitiveContains("Tinkercad") {
+                    guard self.recovery.waitForEditor() else {
+                        self.pauseCanvas("还没识别到可操作的 Tinkercad 设计页。请让原设计在 Chrome 前台显示，再点继续。")
+                        return
+                    }
+                    self.dropQueued()
+                    self.panel.showBusy("正在等待 Tinkercad 编辑器加载并核对设计页…")
+                    self.later(1.25) { [weak self] in
+                        guard let self, self.active, !self.finished, !self.paused, !self.ending else {return}
+                        guard self.taskWindow==w, WindowList.front()==w else {self.pause(byInput:false);return}
+                        self.lookAgain()
+                    }
+                    return
+                }
+                if cadContext != nil, !self.cadRecheck, (step.done || step.kind == .ask),
+                   CADProposal.namedBlock(step.say) {
+                    self.cadRecheck=true
+                    self.dropQueued()
+                    self.later(0.35) { [weak self] in self?.lookAgain() }
+                    return
+                }
                 if !observationStillMatches() {
                     self.dropQueued(); self.queuedItems = []; self.clearPoint(); self.current = nil
                     self.stepCount = max(0, self.stepCount - 1); self.totalSteps = max(0, self.totalSteps - 1)
@@ -2977,6 +3721,22 @@ final class ScreenGuide: NSObject {
                 self.recordStep(step)
                 self.errorsInARow = 0
                 self.windowWaits = 0
+                if step.kind == .drag, let context = cadContext, let candidate = step.cadProposal,
+                   let (a,b) = candidate.local(context.1) {
+                    step.cadContext = context
+                    step.cadObservation = CADObservation(shot,frame:context.1,a:a,b:b)
+                }
+                if isolated {
+                    guard let w=window,self.isolatedCanvas(w) else {self.pause(byInput:false);return}
+                    if !self.taskInFront(), step.safeKind != .drag {
+                        if step.done && step.target == nil && step.kind == .open && step.openURL == nil {
+                            self.finish(step.say)
+                        } else {
+                            self.pauseCanvas("下一步需要前台操作。请切回独立浏览窗口，再点继续。")
+                        }
+                        return
+                    }
+                }
                 self.arrive(step, shot: shot, screen: screen)
             } catch is CancellationError {
             } catch {
@@ -3199,6 +3959,10 @@ final class ScreenGuide: NSObject {
                 return
             }
         }
+        if quickQuery,!step.done,kind != .open && kind != .ask {
+            finish("当前界面上没有可直接核实的数值，请选中要查的对象。",outcome:.partial)
+            return
+        }
         if Asked.full && askAgainInstead(step) { return }
         // 防原地打转：同一件事、同一个地方已经连着做了 3 次，AI 还要再做：「一起做」「帮我做」先让 AI 换个完全不同的做法
         // （和 Windows 0.6.6 一样）；换做法的次数用完了才停下来交给你
@@ -3225,7 +3989,33 @@ final class ScreenGuide: NSObject {
             askUser(step, number: number)
             return
         }
+        if !Self.fakeActions, Self.autoWanted,webWindow==nil,privateCanvas==nil,let w=taskWindow,
+           let k=step.kind,[StepKind.open,.change,.type,.key,.scroll,.drag].contains(k),AutoClick.allowed {
+            let layer=FilePanel.layer(w)
+            if layer != nil || fileLayer != nil {
+                dropQueued()
+                let ok=layer.map { top in
+                    fileLayer.map(top.matches)==true && taskInFront() &&
+                    (step.target.map {top.frame.contains(CGPoint(x:$0.midX,y:WindowList.mainHeight-$0.midY))} ?? (k == .key || k == .type || step.done))
+                } ?? false
+                if !ok {
+                    if panelRefreshes<2 {
+                        panelRefreshes+=1
+                        history.append("The active sheet changed or covered this target. Re-read only the topmost dialog. Do not repeat the previous click.")
+                        noteLines+=1
+                        later(0.16) { [weak self] in self?.lookAgain() }
+                    } else {pauseCanvas("请将任务文件窗口切回前台再继续。")}
+                    return
+                }
+            }
+            panelRefreshes=0
+        }
         // 把结果写成文件：只写进这一次的成果文件夹
+        if let w=webWindow,step.kind != .saveFile && step.kind != .readFile {
+            if step.done && step.target==nil && (step.kind == .open || step.kind == nil) && step.openURL==nil {self.finish(step.say);return}
+            webStep(step,w,number)
+            return
+        }
         if step.kind == .saveFile {
             saveFileStep(step, number: number)
             return
@@ -3271,6 +4061,36 @@ final class ScreenGuide: NSObject {
         // 要拖动：向导不动鼠标。「一起做」「帮我做」先让 AI 换个做法（移到…菜单、⋮ 按钮、箭头、状态下拉、改日期；和 Windows 0.6.6 一样），
         // 换做法的次数用完了才圈出要拖的东西，你来拖，拖好点「下一步」
         if step.kind == .drag {
+            if Self.autoWanted, cadGoal == goal, kind == .drag,
+               step.cadContext != nil || step.cadProposal != nil || cadDesign != nil || CADProposal.requested(goal) {
+                guard plan?.background != true, !Self.fakeActions, !HostAI.blockedForTest, recipeRun == nil, long == nil,
+                      !keynoteTask, !step.done, let (w,frame,url) = step.cadContext,
+                      taskWindow == w, WindowList.frame(w.id) == frame,
+                      (privateCanvas != nil ? isolatedCanvas(w) : (WindowList.front()==w && CADGesture.editor(w)==url)),
+                      cadDesign == nil || cadDesign == url,
+                      let candidate = step.cadProposal, let (a,b) = candidate.local(frame) else {
+                    finish("无法核对设计页或拖放位置，未执行。", outcome: .partial)
+                    return
+                }
+                guard let sample = step.cadObservation, candidate.shape != "手柄" || sample.source.handle else {
+                    finish("没有识别到可核对的拖动起点。请先确认已选中物体并显示方形手柄。",outcome:.partial)
+                    return
+                }
+                cadDesign = url
+                current = nil
+                clearPoint()
+                dropQueued()
+                requestCAD(CADGesture(shape:candidate.shape,a:a,b:b), proposal:step)
+                return
+            }
+            if Self.autoWanted, kind == .drag, !Self.fakeActions, !HostAI.blockedForTest,
+               ScreenShot.onlyWindow == nil, recipeRun == nil, long == nil, !keynoteTask,
+               goalShown.range(of: #"拖动|拖拽|拖到|ドラッグ|\bdrag\b"#, options: [.regularExpression,.caseInsensitive]) != nil,
+               let from = step.item, from.element != nil, let to = step.dragDestination, to.element != nil,
+               !from.name.isEmpty, !to.name.isEmpty, from.name != to.name {
+                requestDesktopAction(.pointer(.drag, from.name, to.name), proposal: step)
+                return
+            }
             if tryAnotherWay(step, "the guide cannot drag", Self.dragForAI) { return }
             guideLog.notice("shown: drag step (the user drags)")
             if step.target != nil { pointAt(step, number: number) } else { clearPoint() }
@@ -3555,7 +4375,8 @@ final class ScreenGuide: NSObject {
             if !precision && (front || self.seenOutside(step)) { await self.buddy.fly(to: p) }
             guard !Task.isCancelled, self.active else { return }
             self.clearPoint()
-            let window = precision ? initialWindow : self.taskWindow
+            guard self.taskWindow==initialWindow,!self.paused,!self.ending,!self.moreWords else {return}
+            let window = initialWindow
             let element = step.item?.element
             let label = element == nil ? step.targetText : nil
             if !precision { guard await self.stillFresh(step) else { return } }
@@ -3747,7 +4568,8 @@ final class ScreenGuide: NSObject {
             let p = NSPoint(x: t.midX, y: t.midY)
             if !precision && (front || self.seenOutside(step)) { await self.buddy.fly(to: p) }
             guard !Task.isCancelled, self.active else { return }
-            let window = precision ? initialWindow : self.taskWindow
+            guard self.taskWindow==initialWindow,!self.paused,!self.ending,!self.moreWords else {return}
+            let window = initialWindow
             let element = step.item?.element
             let label = element == nil ? step.targetText : nil
             let choose = step.choose
@@ -4718,13 +5540,11 @@ final class ScreenGuide: NSObject {
 
     private var liveID = 0
     private var liveReading = false
-    private var queuedLive = false
     /// 这几行还在来的时候任务停了、换了做法：后到的不要
     private func dropQueued() {
-        queued = []
+        fieldPlan=FieldPlan()
         liveID += 1
         liveReading = false
-        queuedLive = false
     }
 
     /// 能不能连着做：「一起做」「帮我做」，输入法够新（API 3）。defaults 里 liveOff 打开就走以前一步一问的路
@@ -4747,6 +5567,9 @@ final class ScreenGuide: NSObject {
                                           shot: shot, texts: texts, items: items, notes: notes)
         dropQueued()
         let id = liveID
+        let originalWindow=taskWindow
+        let originalTitle=originalWindow.map {WindowList.title($0.id)} ?? ""
+        let originalGoal=self.goal
         liveReading = true
         queuedItems = items
         LiveSteps.asksForTest += 1
@@ -4770,19 +5593,27 @@ final class ScreenGuide: NSObject {
                     for try await line in stream {
                         // Older providers may still echo the goal. It is neither narration nor an action.
                         if LiveSteps.heard(line) != nil { continue }
-                        guard !ended, let o = LiveSteps.expand(line) else { continue }
+                        if ended { break }
+                        // A rejected action invalidates later lines based on its assumed result.
+                        guard let o = LiveSteps.expand(line) else {
+                            if !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { break }
+                            continue
+                        }
                         count += 1
-                        ended = LiveSteps.endsBatch(o) || count >= LiveSteps.maxLines
+                        ended = LiveSteps.endsBatch(o) || count >= LiveSteps.maxLines || self?.fileLayer != nil
                         if answered && count == 1 { return }
                         if count == 1 {
+                            if let self,self.liveID==id,!ended,let firstID=(o["target_id"] as? NSNumber)?.intValue,let start=items.first(where:{$0.id==firstID}),FieldPlan.matches(start,start) {
+                                self.fieldPlan.begin((o["target_id"] as? NSNumber)?.intValue ?? -1,window:originalWindow,title:originalTitle,request:originalGoal)
+                            }
                             answered = true
                             guideLog.notice("live: first action after \(Date().timeIntervalSince(t0), format: .fixed(precision: 1)) s")
                             k.resume(returning: o)
-                        } else if let self, self.liveID == id {
-                            self.queued.append(o)
+                        } else if let self,self.liveID==id {
+                            if !self.fieldPlan.append(o) {ended=true}
                         }
                         // 后面不会再有了：不用等它写完
-                        if ended, let self, self.liveID == id { self.liveReading = false }
+                        if ended {if let self,self.liveID == id {self.liveReading=false};break}
                     }
                     if count == 0 && !answered { answered = true; k.resume(returning: nil) }
                 } catch {
@@ -4808,30 +5639,30 @@ final class ScreenGuide: NSObject {
             try? await Task.sleep(nanoseconds: 10_000_000_000)
             if let self, self.liveID == id { self.liveReading = false }
         }
-        if liveID == id { queuedLive = true }
         return GuideBrain.parse(first, shot: shot, texts: texts, items: items, app: window, mode: Self.mode)
     }
 
     /// 动手以后等画面定下来：连着两次读到一样就接着走，最多等 most 秒（以前不管快慢都固定等 1.1 秒）
     @MainActor private func settle(_ most: Double) async {
-        guard Self.liveOn, !Self.fakeActions, let w = taskWindow, AutoClick.allowed else {
+        guard (Self.liveOn || Self.mode == .goal), !Self.fakeActions, let w = taskWindow, AutoClick.allowed else {
             try? await Task.sleep(nanoseconds: UInt64(most * 1_000_000_000))
             return
         }
-        try? await Task.sleep(nanoseconds: 250_000_000)
-        let end = Date().addingTimeInterval(most - 0.25)
+        let end = Date().addingTimeInterval(most)
+        try? await Task.sleep(nanoseconds: 150_000_000)
         var last = ""
         while Date() < end, !Task.isCancelled {
             let now = await AX.run { AX.signature(AX.readItems(in: w)) }
-            if !now.isEmpty && now == last { return }
+            if !now.isEmpty && now == last && now != lastSig { return }
             last = now
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
     }
     /// 动手前让你看一眼圈住的地方：连着做时短一点
-    private func beforeAct(_ front: UInt64, _ back: UInt64) -> UInt64 { Self.liveOn ? 120_000_000 : taskInFront() ? front : back }
+    private func beforeAct(_ front: UInt64, _ back: UInt64) -> UInt64 { (Self.liveOn || (Self.mode == .goal && !Self.fakeActions)) ? 120_000_000 : taskInFront() ? front : back }
 
     private func resetLooks() {
+        pendingCAD=nil
         ocrCache = FreefallOCRCache()
         lastItems = []
         lastSig = nil
@@ -4849,16 +5680,8 @@ final class ScreenGuide: NSObject {
     /// 照 AI 上一次给的接着做（和 Windows 0.5.5 一样）：按那时的控件（种类、名字、位置差不到 40 点）对上现在的控件；
     /// 对不上就作罢（整串都不要了），去问 AI。只做「打字」「改」
     private func nextQueued(shot: GuideShot, texts: [FoundText], items: [ScreenItem], app: String) -> GuideStep? {
-        while !queued.isEmpty {
-            let j = queued.removeFirst()
+        while let j=fieldPlan.take() {
             let tid = (j["target_id"] as? NSNumber)?.intValue ?? -1
-            // 连着做：按键、打开网页这些不指着屏幕上的东西，直接照做
-            if queuedLive && tid < 0 {
-                guard ["key", "open_page", "read_page", "search_web", "command", "ask"].contains(j["kind"] as? String ?? "")
-                        || j["done"] as? Bool == true else { dropQueued(); return nil }
-                Self.skippedForTest += 1
-                return GuideBrain.parse(j, shot: shot, texts: texts, items: items, app: app)
-            }
             guard let old = queuedItems.first(where: { $0.id == tid }) else { dropQueued(); return nil }
             let now: ScreenItem
             if taskWindow.map(AX.isKeynote) == true {
@@ -4868,23 +5691,22 @@ final class ScreenGuide: NSObject {
                 guard exact.count == 1 else { dropQueued(); return nil }
                 now = exact[0]
             } else {
-                func moved(_ a: ScreenItem) -> CGFloat { abs(a.frame.minX - old.frame.minX) + abs(a.frame.minY - old.frame.minY) }
-                guard let nearest = items.filter({ $0.kind == old.kind && $0.name == old.name }).min(by: { moved($0) < moved($1) }),
-                      moved(nearest) <= 40 else { dropQueued(); return nil }
+                let matches=items.filter {FieldPlan.matches(old,$0)}
+                guard matches.count==1,let nearest=matches.first else {replanFields();return nil}
                 now = nearest
             }
             var o = j
             o["target_id"] = now.id
             for k in ["x", "y", "to_id", "to_x", "to_y", "progress"] { o[k] = -1 }
-            if !queuedLive { o["scroll"] = "" }
+            o["scroll"] = ""
             o["command"] = ""
             o["confirm"] = ""
             o["open_url"] = ""
-            if !queuedLive { o["done"] = false }
+            o["done"] = false
             o["options"] = [String]()
             o["then"] = [[String: Any]]()
             let step = GuideBrain.parse(o, shot: shot, texts: texts, items: items, app: app)
-            guard step.kind == .type || step.kind == .change || queuedLive else { dropQueued(); return nil }
+            guard (step.kind == .type || step.kind == .change),step.safeKind==step.kind,!step.done else { dropQueued(); return nil }
             Self.skippedForTest += 1
             guideLog.notice("doing the next field the AI already gave (no AI ask), \(self.queued.count) left")
             return step
@@ -4902,6 +5724,17 @@ final class ScreenGuide: NSObject {
 
     /// 动手前再看一眼 AI 选的那一项：还在原来的地方、还是那个东西。不是了（页面变了）：再看一眼屏幕（一次），再变就交给你
     @MainActor private func stillFresh(_ step: GuideStep) async -> Bool {
+        if !Self.fakeActions, let w=taskWindow, webWindow==nil,privateCanvas==nil {
+            let now=await AX.run {FilePanel.layer(w)}
+            guard !Task.isCancelled,taskWindow==w,active,!paused,!ending,!moreWords else {return false}
+            if fileLayer != nil || now != nil {
+                guard let old=fileLayer,let top=now,old.matches(top),taskInFront() else {
+                    dropQueued()
+                    if panelRefreshes<2 {panelRefreshes+=1;lookAgain()} else {pauseCanvas("文件窗口已变化，请核对后继续。")}
+                    return false
+                }
+            }
+        }
         guard active, !paused, !ending, !moreWords, !Task.isCancelled else { return false }
         guard let item = step.item, item.element != nil, !Self.fakeActions else { return true }
         let ok = await AX.run { AX.stillThere(item) }
@@ -5091,6 +5924,14 @@ final class ScreenGuide: NSObject {
         }()
         let read = (AutoClick.allowed || itemsWithoutTrust) && !fakeActions
         // 试验（--ext）：装了扩展的浏览器窗口：网页里的东西叫扩展读（按编号、带值、iframe 里的也有），不再认字补（和 Windows 0.7.2 一样）
+        if read,let w=window,let layer=await AX.run({FilePanel.layer(w)}) {
+            let controls=await AX.run {AX.number(AX.collect(in:layer.root,frame:layer.frame))}
+            let f=shot.screenFrame
+            let local=await found.filter { t in
+                layer.frame.contains(CGPoint(x:f.minX+t.box.midX*f.width,y:WindowList.mainHeight-f.minY-t.box.midY*f.height))
+            }
+            return (local,GuideBrain.itemsInShot(controls,shot:shot))
+        }
         if read, Web.trial, let w = window, let web = await Web.readItems(window: w) {
             let texts = await found
             return (texts, GuideBrain.itemsInShot(web, shot: shot))
@@ -5197,6 +6038,13 @@ final class ScreenGuide: NSObject {
         lastAuto = nil
         stepCount = 0
         scrolls = 0
+        if j.verdict=="stuck",why=="no-change",canResumeShortPass,
+           shortPass.retry(j.reason+" "+j.left,eligible:!j.left.isEmpty) {
+            history.append("Reinspect the topmost active layer. The previous strategy did not change it. Choose a different safe action for the unfinished part only. Never repeat side effects.")
+            noteLines+=1
+            lookAgain()
+            return
+        }
         if j.verdict == "continue" && why != "cap" {
             if paused { showPaused(); return }
             lookAgain()
@@ -5506,6 +6354,7 @@ final class ScreenGuide: NSObject {
             guard !Task.isCancelled, self.active, self.long === l, l.current == k else { return }
             if !it.page.isEmpty && note == nil { self.showLongTargetMissing(k); return }
             let block = self.files.isEmpty && self.folders.isEmpty ? "" : Attachments.forAI(self.files, folders: self.folders)
+            self.fileLayer=nil; self.panelRefreshes=0
             self.goal = LongTask.itemGoal(l, k, files: block)
             self.history = note.map { [$0] } ?? []
             self.noteLines = note == nil ? 0 : 1
@@ -5605,8 +6454,8 @@ final class ScreenGuide: NSObject {
             if let lbl, l.items[k].page.isEmpty { l.items[k].page = lbl.tag; l.save() }
             if let next = l.firstOpen {
                 self.panel.showBusy(String(localized: "✓ 第 \(k + 1)/\(l.items.count) 条做好了，接着做第 \(next + 1) 条…"))
-                self.later(0.5) { [weak self] in
-                    guard let self, self.active, self.long === l, l.current == k, l.firstOpen == next else { return }
+                self.later(0.15) { [weak self] in
+                    guard let self, self.active,!self.paused,!self.ending, self.long === l, l.current == k, l.firstOpen == next else { return }
                     self.runLongItem(next)
                 }
             } else {
@@ -5836,6 +6685,31 @@ final class ScreenGuide: NSObject {
 
     /// Task audit returns once; late scores may extend the details, not the spoken summary.
     private func scoreAndRecord() {
+        // Only navigation has an exact, independently verifiable postcondition.
+        // Match both WindowServer and Accessibility, never infer success from opening a URL.
+        if Self.autoWanted, !Self.fakeActions, ScreenShot.onlyWindow == nil, AutoClick.allowed,
+           recipeRun == nil, long == nil, goal == goalShown, changes.isEmpty,
+           let page = localPage,
+           history == ["Opened System Settings at " + page.url.absoluteString],
+           let w = taskWindow, WindowList.front() == w, WindowList.isOnScreen(w.id),
+           let app = NSRunningApplication(processIdentifier: w.pid), app.isActive,
+           app.bundleURL?.path == "/System/Applications/System Settings.app",
+           page.verified(bundle: app.bundleIdentifier, title: WindowList.title(w.id)),
+           let ax = AX.window(w), let title = AX.string(ax, kAXTitleAttribute as String),
+           page.verified(bundle: app.bundleIdentifier, title: title),
+           AX.elements(ax, "AXSheets").isEmpty, WindowList.front() == w {
+            checkingScore = false
+            reportCheckID = nil
+            scoreLine = String(localized: "✓ ") + (app.localizedName ?? "System Settings") + " · " + title
+            if let rec = record, !rec.saved {
+                rec.pending = false
+                rec.reason = scoreLine
+                rec.save("done")
+                Self.onScoredForTest?(rec)
+            }
+            showResultCard()
+            return
+        }
         guard let rec = record, !rec.saved else {
             resolveReportCheck(nil)
             if finished { showResultCard() }
@@ -5848,6 +6722,8 @@ final class ScreenGuide: NSObject {
         let spot = lookSpot()
         let goal = self.goal
         let history = self.history
+        let ticket = reportCheckID
+        let editor = cadDesign
         let preference = resultReport?.outcome ?? .complete
         let run = recipeRun
         run?.failed = ""
@@ -5879,6 +6755,10 @@ final class ScreenGuide: NSObject {
             }
             // 结果卡片：分数摆上去；做了 2 步以上、够分（检查不了也算，和 Windows 一样）的能「存成技能」
             if let self, self.active, self.record === rec, self.finished {
+                if let ticket, self.reportCheckID == ticket, self.goal == goal, let scored,
+                   let w = spot.window, let editor, self.recoverAudit(scored,window:w,page:editor,rec:rec) {return}
+                if let ticket,self.reportCheckID==ticket,self.goal==goal,let scored,let w=spot.window,
+                   self.recoverUnfinished(scored,w,rec) {return}
                 self.resolveReportCheck(scored)
                 let s = scored?.score ?? -1
                 self.canSaveRecipe = Self.offerRecipes && run == nil && self.recordedSteps >= 2 && (s >= 70 || s < 0)
@@ -6550,7 +7430,9 @@ final class ScreenGuide: NSObject {
         guard let own = await OwnWindow.open(url, like: like, behind: user) else { return false }
         guard active, !Task.isCancelled else { return false }
         await useOwnWindow(own, url: url)
-        if showsWork {
+        let modeling = cadGoal == goal && Self.mode == .goal && plan?.background != true &&
+            URLComponents(string:url)?.host.map({["www.tinkercad.com","tinkercad.com"].contains($0.lowercased())}) == true
+        if showsWork || (modeling && WindowList.front()==user) {
             await AX.run { OwnWindow.giveBack(own) }
             guideLog.notice("own window: brought to the front, the user is watching")
         }
@@ -7172,6 +8054,15 @@ struct GuideShot {
     static let namedForSmall = 12
     static let smallSide: CGFloat = 1024
 
+    /// OCR and AX use the original pixels. Encode just the final model size.
+    func encodeForStep(items: [ScreenItem]) throws -> GuideShot {
+        guard aiSize == .zero else { return forAI(items: items) }
+        let dense = items.lazy.filter { $0.isControl && !$0.name.isEmpty }.prefix(Self.namedForSmall).count == Self.namedForSmall
+        let side: CGFloat = dense ? Self.smallSide : 1600
+        let (data, size) = try ScreenShot.jpegForAI(image, maxSide: side)
+        return GuideShot(image: image, screenFrame: screenFrame, aiImage: data, aiSize: size, scale: scale)
+    }
+
     func forAI(items: [ScreenItem]) -> GuideShot {
         guard items.filter({ $0.isControl && !$0.name.isEmpty }).count >= Self.namedForSmall else { return self }
         return shrunk(to: Self.smallSide)
@@ -7238,7 +8129,13 @@ struct GuideStep {
     var expect = ""           // AI 说做完这一步屏幕上应该看到什么：下次看屏幕时写进 history，好对一对
     var item: ScreenItem?     // AI 指的是单子里的哪一项：有辅助功能元素的按它本身做（不靠位置再找一遍）
     var invalidTargetID = false // an explicit unresolved ID must not silently become a guessed Keynote coordinate
+    var cadObservation: CADObservation?
+    var cadProposal: CADProposal?
+    var cadTail:CADPlan?
+    var cadContext: (TaskWindow, CGRect, String)?
     var dragTo: NSRect?       // 拖动这一步：拖到哪（全局坐标）
+    var dragDestination: ScreenItem?
+    var webButton = ""
     var dragToName = ""
     var progress = -1         // AI 估的：做完这一步，整件事做了百分之几（-1：说不准）
     var then: [[String: Any]] = []   // 同一屏接着要填的几个框（AI 一次给的）：照着做，不再问 AI（和 Windows 0.5.5 一样）
@@ -9691,10 +10588,10 @@ extension ScreenGuide {
             let date22 = GuideBrain.systemFor(mode: .goal, window: "\"予約\" (Safari)", goal: "把预约期间改成 2027/01/15〜2027/01/20",
                                               items: [price22, ScreenItem(id: 2, kind: "password box", name: "パスワード",
                                                                           frame: CGRect(x: 100, y: 140, width: 80, height: 24))])
-            check("省 token：网页上「帮我做」只发用得上的规则（不发 Terminal 命令、系统设置链接、拖动、日期、密码、表格），键的清单还在",
-                  !web22.contains("Terminal (zsh)") && !web22.contains("- open_url:") && !web22.contains("\"drag\":")
+            check("省 token：网页上「帮我做」只发用得上的规则（保留拖动，不发 Terminal 命令、系统设置链接、日期、密码、表格），键的清单还在",
+                  !web22.contains("Terminal (zsh)") && !web22.contains("- open_url:") && web22.contains("\"drag\":")
                   && !web22.contains("Date ranges") && !web22.contains("Password-protected") && !web22.contains("Tables and grids")
-                  && web22.contains("- command and open_url: always \"\" on this page.") && web22.contains("- to_id, to_x, to_y: always -1.")
+                  && web22.contains("- command and open_url: always \"\" on this page.") && web22.contains("- to_id, to_x, to_y: for kind")
                   && web22.contains("- then: to save time") && web22.contains("- Saving:") && web22.contains("- find: for kind")
                   && web22.contains("into then. Otherwise [].\n- Order in a form: first fill every field that takes plain typing")
                   && cut21(web22) && web22.count < full22.count * 8 / 10, "\(web22.count) / \(full22.count)")
@@ -12965,6 +13862,22 @@ extension ScreenGuide {
             g.reportVoice = TaskReportVoice()
             Speaker.saidForTest = []
         }
+        fixture(voice:false)
+        let target=TaskWindow(id:windowID,pid:getpid())
+        let waitCAD=CADIdle(window:target,page:"https://www.tinkercad.com/things/demo/edit",epoch:nil,goal:g.goal,started:0,lastInput:1)
+        check(CADInput.test(), "CAD same-process pointer receipt and external event rejection")
+        check(waitCAD.decide(now:3,idle:9,buttons:0,busy:false,valid:true) == .wait &&
+              waitCAD.decide(now:4,idle:3,buttons:0,busy:false,valid:true) == .observe &&
+              waitCAD.decide(now:4,idle:3,buttons:1,busy:false,valid:true) == .wait &&
+              waitCAD.decide(now:4,idle:3,buttons:0,busy:true,valid:true) == .wait &&
+              waitCAD.decide(now:4,idle:3,buttons:0,busy:false,valid:false) == .pause &&
+              waitCAD.decide(now:61,idle:3,buttons:0,busy:false,valid:true) == .pause, "CAD input quiet interval, held button, stale target and timeout")
+        g.cadIdle=waitCAD
+        g.cadGoal=g.goal
+        g.pause(byInput:true)
+        g.panel.onPause?()
+        g.canvasTick()
+        check(g.paused && !g.pausedByInput && g.cadIdle==nil,"CAD explicit pause cancels automatic observation")
         fixture(voice: true)
         g.panel.showAuto(number: 1, text: "Open step")
         g.panel.showScroll(say: "Scroll step", dir: .down, auto: true, pointing: true)
@@ -13037,4 +13950,311 @@ extension ScreenGuide {
         print(failures == 0 ? "TASK REPORT UI: ALL PASSED" : "TASK REPORT UI: \(failures) FAILED")
         return failures == 0
     }
+}
+
+extension ScreenGuide {
+    private func buildArticleDeck(_ deck: ArticleDeck) {
+        let original = goal
+        task?.cancel()
+        task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            func valid() -> Bool {
+                !Task.isCancelled && self.active && !self.paused && !self.ending && !self.finished
+                    && self.goal == original && !self.moreWords && Self.mode == .goal
+            }
+            func resumeNormally() {
+                if valid() { self.lookAgain() }
+            }
+            guard valid(), AutoClick.allowed else { resumeNormally(); return }
+            self.panel.showBusy("正在读取指定网页…")
+            self.startAction("open_page")
+            let opened = await self.openPage(deck.url)
+            self.doing = false
+            guard valid(), opened, let w = self.ownWindow, self.taskWindow == w else { resumeNormally(); return }
+            self.history.append("Opened the requested article in the guide's browser window.")
+            var last = ""
+            var article = ""
+            var hintJob: Task<Void, Never>?
+            var hintInput = [String]()
+            var hintResult = [Int]()
+            defer { hintJob?.cancel() }
+            for _ in 0..<12 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard valid(), self.taskWindow == w else { resumeNormally(); return }
+                let raw = await AX.run { () -> String in
+                    guard AX.fullWebURL(of: w) == deck.url else { return "" }
+                    _ = AX.wakeWebTree(pid: w.pid)
+                    return AX.pageText(of: w, max: 60_000)
+                }
+                guard valid() else { return }
+                if raw.count >= 600 && raw.count < 18000 && raw == last {
+                    article = PageText.tidy(raw, max: 18000)
+                    break
+                }
+                if hintJob == nil, raw.count >= 600, raw.count < 18000 {
+                    let snapshot = ArticleDeck.paragraphs(PageText.tidy(raw, max: 18000))
+                    hintInput = snapshot
+                    hintJob = Task { @MainActor in
+                        let ids = await ArticleDeck.outline(snapshot, count: deck.count)
+                        if !Task.isCancelled { hintResult = ids }
+                    }
+                }
+                last = raw
+            }
+            let lines = ArticleDeck.paragraphs(article)
+            guard lines.count >= deck.count, article.count >= 600, valid() else { resumeNormally(); return }
+            self.panel.showBusy("正在整理正文并核对来源…")
+            // Never hold the critical path for model warm-up. Stale paragraph IDs are discarded.
+            let hints = hintInput == lines ? hintResult : []
+            hintJob?.cancel()
+            guard valid(), self.taskWindow == w, await AX.run({ AX.fullWebURL(of: w) }) == deck.url, valid()
+            else { resumeNormally(); return }
+            do {
+                let answer = try await HostAI.look(system: ArticleDeck.rules, user: deck.prompt(lines, hints: hints),
+                                                   image: Data(), schema: ArticleDeck.schema)
+                guard valid(), self.taskWindow == w, let body = deck.render(answer, source: lines),
+                      OfficeFiles.slides(from: OfficeFiles.lines(body), fallbackTitle: "").count == deck.count
+                else { resumeNormally(); return }
+                guard await AX.run({ AX.fullWebURL(of: w) }) == deck.url, valid(), self.taskWindow == w
+                else { resumeNormally(); return }
+                let output = GuideOutputs(folder: self.outputFolder(started: Date()), namePattern: "")
+                let file = try output.save(name: "网页报告.pptx", content: body)
+                self.outputs = output
+                self.lastFileText = body
+                let verified = try? Attachments.pptxText(file)
+                guard let (readback, count) = verified, count == deck.count,
+                      OfficeFiles.lines(body).allSatisfy({ readback.contains($0.hasPrefix("# ") ? String($0.dropFirst(2)) : $0) })
+                else {
+                    self.finish("已生成文件，但未通过回读检查。", outcome: .partial)
+                    return
+                }
+                self.history.append(Self.fileHistory("网页报告", name: file.lastPathComponent, lines: deck.count, text: body))
+                self.doneSays.append("已生成并回读核对 \(count) 页 PPTX")
+                self.finish("已生成 \(count) 页报告，可用 Keynote 打开。")
+            } catch { resumeNormally() }
+        }
+    }
+}
+
+extension ScreenGuide {
+    /// Background delivery is restricted to a pinned page in the dedicated browser.
+    private func requestCAD(_ move:CADGesture, proposal:GuideStep? = nil) {
+        func stop(_ why:String) { finish(why+"。未执行拖放。",outcome:.partial) }
+        guard AutoClick.allowed else {return stop("缺少辅助功能权限")}
+        let isolated = privateCanvas != nil && proposal != nil
+        guard let w=isolated ? privateCanvas : WindowList.front(), let app=NSRunningApplication(processIdentifier:w.pid),
+              app.bundleIdentifier=="com.google.Chrome" else {return stop("请先把 Chrome 设计窗口切到前台再唤起小飞")}
+        guard let frame=WindowList.frame(w.id),move.permitted(frame.size) else {
+            let size=WindowList.frame(w.id)?.size ?? .zero
+            return stop("请核对形状栏与落点，当前窗口为 "+String(Int(size.width))+" × "+String(Int(size.height)))
+        }
+        guard let url=isolated ? cadDesign : CADGesture.editor(w), CADGesture.validURL(url) else {return stop("未识别到 Tinkercad 编辑页网址")}
+        guard isolated ? isolatedCanvas(w) : WindowList.front()==w else{return stop("已切换窗口")}
+        taskWindow=w
+        let epoch=commandStart, original=goal
+        let live = { [weak self] in
+            guard let self else {return false}
+            return self.commandStart==epoch && self.active && self.goal==original && self.taskWindow==w && !self.paused && !self.ending && !self.finished && !self.moreWords && Self.autoWanted
+        }
+        var consumed=false
+        buddy.state = .idle
+        let details = "\(move.shape)  (\(Int(move.a.x)), \(Int(move.a.y))) → (\(Int(move.b.x)), \(Int(move.b.y)))"
+        if let proposal {
+            guard let (old,rect,page) = proposal.cadContext, old == w, rect == frame, page == url,
+                  cadLast != details else { return stop("设计页已变化或动作重复") }
+        }
+        let prefix = proposal == nil ? "" : (bySpeech ? "语音任务，请核对识别内容。\n" : "") + "模型建议 · " + details + "\n请核对当前设计和两个位置，只允许本次拖动。\n"
+        let dedicated = Thread.isMainThread && MainActor.assumeIsolated { CADWorkspace.shared.owns(w.pid) }
+        let deliveryNote=dedicated ? "独立指针不移动系统光标。系统鼠标会移动你的光标。" : "当前是普通 Chrome，仅可用系统鼠标。独立指针请从小飞菜单打开「独立浏览窗口」。"
+        let message=prefix+WindowList.title(w.id)+"\n"+original+"\n将修改当前设计。"+deliveryNote+"坐标从窗口左上角起算，操作时请勿移动鼠标或切换窗口。"
+        let execute: (CADDelivery) -> Void = { [weak self] delivery in
+                guard !consumed,live(),let self else{return}
+                consumed=true
+                self.panel.showBusy(delivery.title + " · 正在核对画布和形状…")
+                self.panel.collapse()
+                if !isolated && WindowList.front()==w && CADGesture.editor(w)==url {
+                    OwnWindow.giveBack(w)
+                    app.activate(options:[])
+                }
+                if !isolated { self.giveBackFocus() }
+                self.task=Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds:250_000_000)
+                    guard let self,live(),!Task.isCancelled else{return}
+                    self.startAction("desktop")
+                    guideLog.notice("CAD dispatch: \(delivery.title, privacy: .public)")
+                    var interrupted=false
+                    let result=await move.drag(w,frame:frame,url:url,delivery:delivery,observed:proposal?.cadObservation,isolated:isolated,onInput:{interrupted=true},current:live)
+                    let reason = result ?? "画布或焦点检查中止"
+                    guideLog.notice("CAD outcome: \(reason, privacy: .public)")
+                    self.doing=false
+                    if self.moreWords, self.active, !self.paused, !self.ending, self.commandStart==epoch {
+                        self.history.append("The drag was interrupted by new user input. Check the current canvas before choosing the next step.")
+                        self.later(0.3) { [weak self] in self?.lookAgain() }
+                        return
+                    }
+                    guard live(),!Task.isCancelled else{return}
+                    if let proposal, let result, result.hasPrefix("落点") || result.hasPrefix("轮廓变化") {
+                        self.cadInterruptions=0
+                        self.staleCADFrames=0
+                        self.recovery.changed()
+                        self.cadRecheck=false
+                        self.cadLast = details
+                        self.history.append(details + " " + result + " (inspect the new screenshot against the plan, do not repeat.)")
+                        self.didAct(proposal)
+                        // Geometry can change without changing the browser accessibility tree.
+                        self.actedSinceLook = false
+                        self.noChangeRun = 0
+                        if let tail=proposal.cadTail, tail.count>0, self.canRecoverCAD,
+                           self.matchesEditor(w,url),self.commandStart==epoch {
+                            self.pendingCAD=tail
+                        }
+                        // drag() already waited for the new frame and checked the outcome.
+                        self.later(self.pendingCAD==nil ? 0.15 : 0.04) { [weak self] in self?.lookAgain() }
+                        return
+                    }
+                    // This result is emitted only BEFORE mouse-down. Never replay a stale gesture.
+                    if result == CADGesture.staleFrame, proposal != nil, self.canRecoverCAD,
+                       self.matchesEditor(w,url), self.staleCADFrames < 2 {
+                        self.staleCADFrames += 1
+                        self.resetLooks()
+                        self.history.append("The previous drag was NOT sent because its endpoints changed. Inspect a new frame, avoid overlays and choose a fresh visible target.")
+                        self.noteLines += 1
+                        self.panel.showBusy("拖动前画面有变化，正在重新定位…")
+                        self.later(0.65) { [weak self] in
+                            guard let self,live() else {return}
+                            guard self.matchesEditor(w,url) else {self.pauseCanvas("请回到原设计，再点继续。");return}
+                            self.lookAgain()
+                        }
+                        return
+                    }
+                    if interrupted, proposal != nil, delivery == .system, self.canRecoverCAD {
+                        self.interruptCanvas()
+                        return
+                    }
+                    let verified = result?.hasPrefix("落点") == true || result?.hasPrefix("轮廓变化") == true
+                    self.finish(result ?? "画布、焦点或起点检查未通过，已停止。请核对当前设计。",outcome:verified ? .answer : .partial)
+                }
+        }
+        if isolated && cadUserRequest == nil {
+            pauseCanvas("建模指令已更新，请重新发起任务。")
+            return
+        }
+        if let user = cadUserRequest, cadGoal == goal, proposal?.cadObservation != nil,
+           proposal?.cadContext?.0 == w, cadDesign == url, recipeRun == nil, long == nil,
+           let delivery = CADProposal.automatic(user, enabled: UserDefaults.standard.bool(forKey:"cadAutomaticPointer"),
+                                                 goalMode: Self.mode == .goal, dedicated: dedicated) {
+            guard !isolated || delivery == .independent else {return stop("独立指针不可用")}
+            execute(delivery)
+            return
+        }
+        if isolated {pauseCanvas("当前指令或设置有变化，请重新发起建模任务。");return}
+        if proposal != nil, Self.mode == .goal, UserDefaults.standard.bool(forKey:"cadAutomaticPointer") {
+            pauseCanvas("暂时无法确认建模范围。请说明要在这份设计里做什么，小飞会自动选择鼠标。")
+            return
+        }
+        var choices:[GuidePanel.CardAction]=[
+            .init(title:"取消") { [weak self] in
+                guard !consumed,live() else{return}
+                consumed=true
+                self?.finish("已取消。",outcome:.stopped)
+            }
+        ]
+        if dedicated {
+            choices.append(.init(title:"独立指针一次",primary:true) { execute(.independent) })
+        }
+        choices.append(.init(title:"系统鼠标一次") { execute(.system) })
+        panel.showCard(message,pill:"确认本次拖放",actions:choices)
+    }
+
+    private func requestDesktopAction(_ intent: DesktopIntent, proposal: GuideStep? = nil) {
+        if case let .calculate(value) = intent {
+            finish(value, outcome: .answer)
+            return
+        }
+        guard let w = taskWindow, AutoClick.allowed else {
+            finish("没有可操作的前台窗口或缺少辅助功能权限。", outcome: .partial)
+            return
+        }
+        let original = goal
+        let point = NSEvent.mouseLocation
+        let epoch = commandStart
+        current = nil
+        clearPoint()
+        dropQueued()
+        task?.cancel()
+        task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let prepared = await AX.run { DesktopAction.prepare(intent, window: w, at: point) }
+            guard !Task.isCancelled, self.active, !self.paused, !self.ending, self.goal == original,
+                  self.commandStart == epoch, self.taskWindow == w else { return }
+            guard var action = prepared, DesktopAction.front(w) else {
+                self.finish("找不到唯一且可安全操作的目标。请检查窗口、选区或控件名称。", outcome: .partial)
+                return
+            }
+            if let proposal {
+                guard let a = proposal.item?.element, let b = proposal.dragDestination?.element,
+                      let first = action.start?.element, let last = action.end?.element,
+                      CFEqual(a,first), CFEqual(b,last) else {
+                    self.finish("拖动目标已经变化，请重新选择。", outcome: .partial)
+                    return
+                }
+            }
+            var text = w.appName + " · "
+            switch intent {
+            case .calculate: return
+            case .wheel(let d): text += d < 0 ? "在原指针位置向下滚动" : "在原指针位置向上滚动"
+            case .edit(let edit):
+                text += edit.rawValue
+                if edit == .paste { action.clipGeneration = NSPasteboard.general.changeCount }
+                if edit == .share { text += "选中文字。请在系统菜单里选择目的地。" }
+                if edit == .cut || edit == .crop { text += "当前选区，会修改文档。" }
+            case .pointer(let gesture,let label,let destination):
+                text += gesture.rawValue + "「" + label + "」"
+                if let destination { text += "到「" + destination + "」" }
+            }
+            let bound = action
+            var consumed = false
+            self.buddy.state = .idle
+            self.panel.showCard(text, pill: "请确认操作", actions: [
+                .init(title:"取消") { [weak self] in
+                    guard !consumed, let self, self.commandStart == epoch else { return }
+                    consumed = true
+                    self.finish("已取消。", outcome: .stopped)
+                },
+                .init(title:"执行一次") { [weak self] in
+                    guard !consumed, let self, self.commandStart == epoch, self.goal == original,
+                          self.active, !self.paused, !self.ending, !self.finished, Self.autoWanted else { return }
+                    consumed = true
+                    self.panel.showBusy("正在核对目标…")
+                    self.giveBackFocus()
+                    self.task = Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        try? await Task.sleep(nanoseconds: 160_000_000)
+                        let live = { [weak self] in
+                            guard let self else { return false }
+                            return self.active && !self.paused && !self.ending && !self.finished && !self.moreWords
+                                && self.goal == original && self.commandStart == epoch && self.taskWindow == w && Self.autoWanted
+                        }
+                        guard !Task.isCancelled, live() else { return }
+                        self.startAction("desktop")
+                        let result = await bound.perform(panel:self.panel,current:live)
+                        self.doing = false
+                        guard !Task.isCancelled, live() else { return }
+                        if let proposal, result != nil {
+                            self.history.append(proposal.say + " (drag events dispatched once; verify actual placement. Do not repeat.)")
+                            self.doneSays.append(proposal.say)
+                            self.didAct(proposal)
+                            self.later(0.4) { [weak self] in self?.lookAgain() }
+                        } else {
+                            self.finish(result ?? "窗口或选区已变化，或应用不支持该操作。请核对当前状态。", outcome: result == nil ? .partial : .answer)
+                        }
+                    }
+                }
+            ])
+        }
+    }
+}
+
+private extension BrowserView {
+    var shot:GuideShot {GuideShot(image:image,screenFrame:frame,aiImage:Data(),aiSize:.zero,scale:1)}
 }

@@ -144,7 +144,7 @@ extension AX {
 
     /// 任务窗口里看得见的东西（窗口里、没被滚出去的）：控件和字。最多看 4000 项、1.5 秒；超过 350 项先去掉没名字的
     static func readItems(in task: TaskWindow, includeKeynoteObjects: Bool = false) -> [ScreenItem] {
-        guard let w = window(task), let wf = frame(w) else { return [] }
+        guard let w = FilePanel.layer(task)?.root ?? window(task), let wf = frame(w) else { return [] }
         AXUIElementSetMessagingTimeout(w, 1.0)
         let keynote = includeKeynoteObjects && isKeynote(task)
         var items = collectItems(in: w, windowFrame: wf, keynote: keynote)
@@ -336,7 +336,7 @@ extension AX {
     static func stillThere(_ it: ScreenItem) -> Bool {
         guard let e = it.element, let f = frame(e) else { return it.element == nil }
         guard role(e) == it.role else { return false }
-        if abs(f.midX - it.frame.midX) > 12 || abs(f.midY - it.frame.midY) > 12 { return false }
+        if !f.contains(it.center) || abs(f.midX - it.frame.midX) > min(8,it.frame.width/4) || abs(f.midY - it.frame.midY) > min(8,it.frame.height/4) { return false }
         // 右上角的图标、弹出来的开关：名字里带着状态（「Wi-Fi，3 格」），会变，位置对就行
         if it.isControl && !it.name.isEmpty && !it.isInput && it.kind != barKind {
             let now = plain(itemName(e, kind: it.kind))
