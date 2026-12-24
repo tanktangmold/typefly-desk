@@ -1,0 +1,32 @@
+using TypeflyGuide;
+using System.Drawing;
+int passed=0;
+void Check(bool ok,string name){
+    if(!ok)throw new Exception(name);
+    Console.WriteLine("PASS "+name);passed++;
+}
+Check(TaskPolicy.Font("请查一下这段字体和字号"),"font");
+Check(!TaskPolicy.Font("查看字体然后改成黑体"),"edit stays on the normal path");
+Check(!TaskPolicy.Font("帮我看一下标题字体"),"avoid answering for the wrong selection");
+Check(TaskPolicy.Simple("查询图片尺寸") && !TaskPolicy.Simple("修改图片尺寸"),"simple vs edit");
+Check(TaskPolicy.Model("用基本形状建模一只猫") && !TaskPolicy.Model("不要建模") && !TaskPolicy.Model("建模然后上传"),"model scope");
+Check(TaskPolicy.ReadOnly("查一下列表") && !TaskPolicy.ReadOnly("查询然后删除"),"review scope");
+var rect=new Rectangle(50,60,12,12);
+Check(TaskPolicy.Near(rect,rect) && !TaskPolicy.Near(rect,new Rectangle(54,60,12,12)) && !TaskPolicy.Near(rect,new Rectangle(50,60,20,12)),"small targets");
+var q=new Staged<int>();q.Load(Enumerable.Range(2,8));
+Check(q.Count==5 && q.Ready==1,"cap at six including first");
+foreach(int i in new[]{2,3,4,5,6}) Check(q.Next()==i && q.Ready==i%2,"dispatch "+i);
+q.Load(new[]{2,3,4});q.Clear();Check(q.Count==0,"discard staged work");
+Check(Literal.Parse("计算 3.5 × 4")?.Value=="14" && Literal.Parse("计算1/0")==null && Literal.Parse("计算1+2;run")==null,"local math");
+Check(Literal.Parse("打开声音设置")?.Value=="ms-settings:sound" && Literal.Parse("打开声音设置并调大")==null,"settings");
+Check(Literal.Parse("请帮我右键点击「图层」")?.Value=="图层" && Literal.Parse("双击「图层」然后删除")==null,"label");
+Check(Literal.Parse("拖动「A」到「B」")?.Destination=="B" && Literal.Parse("拖动「A」")==null,"both endpoints");
+Check(Literal.Parse("复制选中文字")?.Value=="C" && Literal.Parse("不要剪切")==null,"clipboard scope");
+var deck=DeckRequest.Parse("请把浏览[https://openai.com/ja-JP/index/meet-skydive/](https://openai.com/ja-JP/index/meet-skydive/) 并且整理成5页面的keynote报告总结");
+Check(deck?.Count==5 && deck.Matches("openai.com/ja-JP/index/meet-skydive/"),"provided five-slide article");
+Check(deck!=null && !deck.Matches("https://openai.com.evil.com/ja-JP/index/meet-skydive/"),"wrong site");
+Check(DeckRequest.Parse("打开https://127.0.0.1/page做成5页PPT")==null,"loopback");
+Check(DeckRequest.Parse("打开https://example.com/page做成9页PPT")==null,"slide bounds");
+Check(Literal.Parse("打开分享菜单")?.Value=="share" && Literal.Parse("分享给张三")==null,"no implicit recipient");
+Check(Literal.Parse("裁剪选区")?.Value=="crop","crop tool");
+Console.WriteLine($"PASS {passed} offline checks");

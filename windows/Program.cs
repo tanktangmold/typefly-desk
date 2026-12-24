@@ -2,7 +2,7 @@ namespace TypeflyGuide;
 
 internal static class Program
 {
-    public const string Version = "0.10.0";
+    public const string Version = "0.11.0";
     internal static bool FixtureMode { get; private set; }
     internal static string? FixtureDataPath { get; private set; }
 
@@ -99,7 +99,8 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write($"出错：{e.ExceptionObject}");
         Ui = new HostWindow(true);
         DeskTray? tray = null;
-        void Quit()
+        void Quit() => MovieControl.Exit(Shutdown);
+        void Shutdown()
         {
             Guide.Shared.Close();
             Mcp.Stop();

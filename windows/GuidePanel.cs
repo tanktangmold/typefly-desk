@@ -688,8 +688,7 @@ internal sealed partial class GuidePanel : Form
     {
         if (hiddenAll) { notch.Hide(); return; }
         var bar = paused ? BarControls.Resume : busy && canPause ? BarControls.Pause : InTask ? BarControls.EndOnly : BarControls.None;
-        // 「帮我做：第 12 步 · 已完成约 40%」：没有上限，只说做到第几步、大概做了多少
-        var where = Percent >= 0 ? L.F("第 {0} 步 · 已完成约 {1}%", Math.Max(1, stepNow), Percent) : L.F("第 {0} 步", Math.Max(1, stepNow));
+        var where = Percent>=0 ? $"{Percent}%" : DeskText.T("正在处理…","Working…");
         var label = bar == BarControls.Pause && stepMax > 0
             ? (RunTitle.Length > 0 ? RunTitle + "：" + where : L.T("向导正在操作：") + where + "…")
             : pill;

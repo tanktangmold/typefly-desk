@@ -87,6 +87,9 @@ internal sealed class DeskTray : IDisposable
         void Add(string text, Action run) => m.Items.Add(new ToolStripMenuItem(text, null, (_, _) => run()));
         Add(L.T("叫小飞来（双击 Ctrl）"), () => Guide.Shared.Open());
         m.Items.Add(new ToolStripSeparator());
+        Add(MovieControl.Label, MovieControl.Toggle);
+        Add(DeskText.T("本机实时读屏…","Local window text…"),LiveReader.Begin);
+        Add(DeskText.T("独立浏览窗口…","Independent browser window…"), DeskWindow.Browser);
         Add(L.T("做过的事…"), TaskHistoryForm.ShowNow);
         if (DeskSettings.StepsLeft() > 0) Add(L.T("开始使用…"), () => DeskSettings.ShowNow("start"));
         Add(L.T("设置…"), () => DeskSettings.ShowNow());
