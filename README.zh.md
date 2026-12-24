@@ -8,6 +8,10 @@
 
 [English](README.md)
 
+[▶ **观看小飞实测 · 斗地主残局（57 秒）**](https://tanktangmold.github.io/typefly-desk/#doudizhu)
+
+[![观看小飞实测 · 斗地主残局（57 秒）](docs/doudizhu.jpg)](https://tanktangmold.github.io/typefly-desk/#doudizhu)
+
 > 「呼叫小飞，帮我把声音调小一点。」
 > 它点开屏幕右上角的控制中心，拉动音量，然后告诉你调到了多少。
 

@@ -8,6 +8,10 @@
 
 [中文说明](README.zh.md)
 
+[▶ **Watch the Dou Dizhu endgame · 57 seconds**](https://tanktangmold.github.io/typefly-desk/#doudizhu)
+
+[![Watch the Dou Dizhu endgame · 57 seconds](docs/doudizhu.jpg)](https://tanktangmold.github.io/typefly-desk/#doudizhu)
+
 > "Hey Typefly, turn the volume down a little."
 > It opens Control Center at the top right of your screen, moves the slider, and tells you the new level.
 
