@@ -181,7 +181,7 @@
  "同意并连接…": "Đồng ý và kết nối…",
  "名字：": "Tên:",
  "后台做": "Làm trong nền",
- "向导做成一件事，就自动记在这里；取消、结束、没做完的不记。只存在这台 Mac 上，密码、验证码、卡号不记。": "Typefly làm xong việc nào thì tự ghi lại ở đây; việc bị hủy, kết thúc hoặc chưa xong thì không ghi. Chỉ lưu trên máy Mac này, không ghi mật khẩu, mã xác minh, số thẻ.",
+ "向导做成一件事，就自动记在这里；没做成的不列出来，只另外记下步骤和卡在哪里，方便查问题。都只存在这台 Mac 上，密码、验证码、卡号不记；点「全部删除」一起删。": "Việc đã làm xong được liệt kê ở đây. Việc chưa xong không hiện ra; chỉ ghi riêng các bước và chỗ bị kẹt để tìm lỗi. Tất cả chỉ lưu trên máy Mac này, không ghi mật khẩu, mã xác minh, số thẻ. “Xóa tất cả” sẽ xóa cả hai.",
  "向导关掉了，没做完": "Typefly đã bị đóng, chưa xong",
  "向导在做：%@": "Typefly đang làm: %@",
  "向导在看…": "Typefly đang xem…",

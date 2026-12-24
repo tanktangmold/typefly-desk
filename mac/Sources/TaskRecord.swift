@@ -175,6 +175,8 @@ final class TaskRecord {
         self.end = end
         guard Self.keeps(end: end, score: score) else {
             guideLog.notice("task record: not kept (\(end, privacy: .public)\(self.score >= 0 ? ", score \(self.score)" : "", privacy: .public))")
+            // 没做成的另外记一行（卡在哪一步），不进「历史记录」；一步都没做就关掉的不记
+            if !steps.isEmpty { FailureLog.add(self) }
             return
         }
         do {

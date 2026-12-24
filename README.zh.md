@@ -51,7 +51,7 @@ Typefly Desk 是一个开源的桌面助手，支持 Mac 和 Windows。你说一
 
 ## 让别的 AI 动手（MCP）
 
-截图式的电脑控制要一张张发截图、再猜像素坐标。Typefly Desk 同时是一个 MCP 服务：桌面 AI 调 `read_window`，拿到窗口里按钮、输入框、开关的编号清单（纯文字，读一个窗口约 0.05–0.6 秒），再用 `click`、`set_text`、`choose`、`toggle`、`press_key`、`type_text`、`scroll`、`open`、`menu` 按编号动手。窗口在后面也能做，每做一步把新的清单带回去。画布、游戏这类读不到控件的，用 `screenshot`。
+截图式的电脑控制要一张张发截图、再猜像素坐标。Typefly Desk 同时是一个 MCP 服务：桌面 AI 调 `read_window`，拿到窗口里按钮、输入框、开关的编号清单（纯文字，读一个窗口约 0.05–0.6 秒），再用 `click`、`set_text`、`choose`、`toggle`、`press_key`、`type_text`、`scroll`、`open`、`menu` 按编号动手。窗口在后面也能做，每做一步把新的清单带回去。画布、游戏这类读不到控件的，用 `screenshot`。会动的、截图跟不上的东西（游戏、反应和追踪测试）用 `react`：只给一条规则，比如「环的缺口朝哪边就按哪个方向键」「一出来就点」，Mac 自己每秒看约 60 次、自己动手（Mac 0.19.23 起）。
 
 在 **设置 › 接入其他 AI** 里打开，然后：
 

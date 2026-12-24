@@ -678,6 +678,8 @@ enum AX {
             if let ic = firstClickable(e, at: q, onlyAtPoint: isBigBlock(e)), let done = pressInside(ic, of: e, retry: false) { return done }
             if !front { return Acted(did: .noWay, how: Self.nothingInside) }
         }
+        // 往外再找远一点（网页里图片常常包了好几层）：外面有链接、按钮就按它
+        if web, let outer = pressAround(web: e) { return outer }
         // 送给那个东西所在的窗口（菜单栏、程序坞这类没有窗口的不送）。日志只写种类
         guideLog.notice("act: nothing to press on \(role(e), privacy: .public)\(web ? " in a web page" : "", privacy: .public)")
         guard let owner = pid(e), owner != getpid(), let wid = windowOf(e) else { return Acted(did: .noWay, how: "no action, no window") }
@@ -755,6 +757,33 @@ enum AX {
                 return CGPoint(x: f.midX, y: f.midY)
             }
             if depth < 8 { queue += children(x).prefix(40).map { ($0, depth + 1) } }
+        }
+        return nil
+    }
+
+    /// 网页里的图片、一块地方、一段字（不是链接、按钮、开关、框）
+    static func isWebBlock(_ e: AXUIElement) -> Bool { role(e) != "AXWebArea" && blockRoles.contains(role(e)) && isInWeb(e) }
+
+    /// 要送点击的话送给哪个窗口
+    static func postTarget(_ e: AXUIElement) -> TaskWindow? {
+        guard let owner = pid(e), owner != getpid(), let wid = windowOf(e) else { return nil }
+        return TaskWindow(id: wid, pid: owner)
+    }
+
+    /// 按它外面最近的那层链接、按钮（最多往外 12 层，不出网页、不按比窗口四分之一还大的一块）；没有、按不动是 nil
+    static func pressAround(web e: AXUIElement) -> Acted? {
+        var el = parent(e)
+        for _ in 0..<12 {
+            guard let x = el else { return nil }
+            let r = role(x)
+            if r == "AXWebArea" || stopRoles.contains(r) { return nil }
+            if innerRoles.contains(r) {
+                if bool(x, kAXEnabledAttribute) == false || isBigBlock(x) { return nil }
+                if risky(x) { return Acted(did: .refused, how: "risky label around") }
+                guard actions(x).contains(kAXPressAction), let how = perform(x, .press) else { return nil }
+                return Acted(did: .done, how: "\(how) (\(r) around \(role(e)))")
+            }
+            el = parent(x)
         }
         return nil
     }
@@ -1433,12 +1462,23 @@ enum AX {
 
     // MARK: 送事件给那个 App（光标不动）
 
+    /// macOS 27 起，送给别的 App 的鼠标事件要自己写上「在窗口里的哪一点」，不写的话 Chrome 这类当成点在别处，一点反应都没有（12-25 实测）。
+    /// 系统里没有这个函数就算了（照旧送）
+    private static let setWindowLocation: (@convention(c) (CGEvent, CGPoint) -> Void)? =
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation").map { unsafeBitCast($0, to: (@convention(c) (CGEvent, CGPoint) -> Void).self) }
+
     /// 往那个 App 送一下点击（按下、松开）：只送给它，光标不动，别的窗口收不到
     static func postClick(at p: NSPoint, window: TaskWindow, checking: () -> Bool = { true }) async -> Bool {
         guard p.x.isFinite, p.y.isFinite else { return false }
         let q = cg(p)
-        func event(_ type: CGEventType) -> CGEvent? {
-            guard let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: q, mouseButton: .left) else { return nil }
+        guard let f = WindowList.frame(window.id) else { return false }
+        func event(_ type: NSEvent.EventType) -> CGEvent? {
+            // 用 NSEvent 造：带着窗口号，后台的网页也收（直接造的 CGEvent 网页不理）
+            guard let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: p.x - f.minX, y: p.y - f.minY), modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: Int(window.id), context: nil,
+                                             eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)?.cgEvent else { return nil }
+            e.location = q
+            setWindowLocation?(e, CGPoint(x: p.x - f.minX, y: f.maxY - p.y))
             e.setIntegerValueField(.mouseEventClickState, value: 1)
             e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.id))
             e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.id))
@@ -1466,6 +1506,7 @@ enum AX {
             guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: v * d, wheel2: h * d, wheel3: 0)
             else { continue }
             e.location = cg(p)
+            if let f = WindowList.frame(window.id) { setWindowLocation?(e, CGPoint(x: p.x - f.minX, y: f.maxY - p.y)) }
             e.flags = []
             e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.id))
             e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.id))

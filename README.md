@@ -51,7 +51,7 @@ From [Releases](https://github.com/tanktangmold/typefly-desk/releases/latest):
 
 ## Give other AI hands (MCP)
 
-Screenshot-based "computer use" sends picture after picture and guesses pixel coordinates. Typefly Desk is also an MCP server: a desktop AI calls `read_window` and gets a numbered text list of the window's buttons, fields and switches (about 0.05–0.6 s per window), then acts by number with `click`, `set_text`, `choose`, `toggle`, `press_key`, `type_text`, `scroll`, `open` or `menu`. It works with the window in the background and returns the new list after each action. `screenshot` is there for canvases and games.
+Screenshot-based "computer use" sends picture after picture and guesses pixel coordinates. Typefly Desk is also an MCP server: a desktop AI calls `read_window` and gets a numbered text list of the window's buttons, fields and switches (about 0.05–0.6 s per window), then acts by number with `click`, `set_text`, `choose`, `toggle`, `press_key`, `type_text`, `scroll`, `open` or `menu`. It works with the window in the background and returns the new list after each action. `screenshot` is there for canvases and games. For things that move too fast for screenshots (games, reaction and tracking tests), `react` takes one rule, such as "press the arrow key for the side the ring's gap faces" or "click it as soon as it appears", and the Mac watches the window about 60 times a second and reacts by itself (Mac 0.19.23 and later).
 
 Turn it on in **Settings › Connect other AI**, then:
 

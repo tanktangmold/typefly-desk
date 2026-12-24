@@ -181,7 +181,7 @@
  "同意并连接…": "Accepter et connecter…",
  "名字：": "Nom :",
  "后台做": "Faire en arrière-plan",
- "向导做成一件事，就自动记在这里；取消、结束、没做完的不记。只存在这台 Mac 上，密码、验证码、卡号不记。": "Les tâches réussies sont consignées ici automatiquement, pas celles annulées, arrêtées ou inachevées. Tout reste sur ce Mac, sans mots de passe, codes ni numéros de carte.",
+ "向导做成一件事，就自动记在这里；没做成的不列出来，只另外记下步骤和卡在哪里，方便查问题。都只存在这台 Mac 上，密码、验证码、卡号不记；点「全部删除」一起删。": "Les tâches réussies sont listées ici. Les autres ne sont pas affichées ; seules leurs étapes et l’endroit du blocage sont notés à part, pour trouver les problèmes. Tout reste sur ce Mac, sans mots de passe, codes ni numéros de carte. « Tout supprimer » efface les deux.",
  "向导关掉了，没做完": "Typefly a été fermé avant la fin",
  "向导在做：%@": "Typefly travaille : %@",
  "向导在看…": "Typefly regarde…",

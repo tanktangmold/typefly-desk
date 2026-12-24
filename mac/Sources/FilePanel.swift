@@ -145,7 +145,7 @@ struct ShortPass {
     static func canQueue(_ o:[String:Any])->Bool {
         guard let k=o["kind"] as? String, k=="type" || k=="change",
               let id=(o["target_id"] as? NSNumber)?.intValue,id>=0,
-              (o["expect"] as? String ?? "").isEmpty,o["done"] as? Bool != true else {return false}
+              o["done"] as? Bool != true else {return false}
         return true
     }
 }

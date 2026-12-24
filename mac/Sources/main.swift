@@ -562,7 +562,8 @@ if CommandLine.arguments.contains("--cad-proposal-test") {
  precondition(LiveSteps.maxLines==6)
  precondition(LiveSteps.endsBatch(["kind":"key","text":"Return"]))
  precondition(LiveSteps.endsBatch(["kind":"open","target_id":2]))
- precondition(LiveSteps.endsBatch(["kind":"type","target_id":4,"expect":"dialog"]))
+ precondition(!LiveSteps.endsBatch(["kind":"type","target_id":4,"expect":"20"]))
+ precondition(LiveSteps.endsBatch(["kind":"type","target_id":4,"done":true]))
  precondition(!LiveSteps.endsBatch(["kind":"type","target_id":4]))
  let row:[String:Any]=["kind":"type","target_id":3,"text":"x"]
  let parsed=GuideBrain.parse(["kind":"type","text":"a","target_id":1,"then":Array(repeating:row,count:5)],shot:shot,texts:[],mode:.goal)
@@ -621,7 +622,7 @@ if CommandLine.arguments.contains("--cad-proposal-test") {
  precondition(LiveSteps.expand(#"{"kind":"drag","id":2,"to_id":2}"#) == nil)
  precondition(LiveSteps.expand(#"{"kind":"drag","id":2,"to_x":120}"#) == nil)
  let size = LiveSteps.expand(#"{"kind":"type","id":3,"field":"宽度","text":"12","expect":"宽度 12 mm","done":true}"#)!
- precondition(size["expect"] as? String == "宽度 12 mm" && size["done"] as? Bool == false && LiveSteps.endsBatch(size))
+ precondition(size["expect"] as? String == "宽度 12 mm" && size["done"] as? Bool == false && !LiveSteps.endsBatch(size))
  precondition(!LiveSteps.endsBatch(LiveSteps.expand(#"{"kind":"type","id":3,"text":"12"}"#)!))
  precondition(LiveSteps.expand(#"{"kind":"scroll","dir":"down","id":3}"#)?["scroll"] as? String == "down")
  let cat = "请在 Tinkercad 新建一个 3D 设计，用基本形状独立建模一只猫，不要导入模型。"

@@ -264,6 +264,12 @@ struct MCPOut {
         ["name": "scroll", "title": "Scroll",
          "description": "Scroll a list or area (the control id, or the middle of the window) one page: up, down, left or right.",
          "inputSchema": obj(["window_id": win, "id": item, "direction": ["type": "string", "enum": ["up", "down", "left", "right"]], "read_after": after], ["direction"])],
+        ["name": "react", "title": "Watch and react",
+         "description": "For things that move or flash by too fast for screenshots (games, reaction and tracking tests): the Mac watches the window about 60 times a second and reacts by itself until nothing shows for 3 seconds or the time is up, then returns what it did and the new list. see=gap: a ring with an opening (like the letter C), presses the key for the side the opening faces. see=touch: clicks the thing as soon as it appears.",
+         "inputSchema": obj(["window_id": win, "see": ["type": "string", "enum": ["gap", "touch"]], "color": ["type": "string", "description": "Color of the thing, #rrggbb (roughly). Several: separated by commas. Optional for gap: the ring is found by itself."],
+                             "keys": ["type": "string", "description": "Four keys for up, right, down, left. Default \"Up,Right,Down,Left\"."],
+                             "id": ["type": "integer", "description": "Control to press first to start the round (its number in the latest list)."],
+                             "seconds": ["type": "integer", "description": "The most seconds, up to 100 (default 90)."], "read_after": after], ["see"])],
         ["name": "open", "title": "Open an app or link",
          "description": "Open (or bring up) an app by name, or a URL / file path, and return its window's control list.",
          "inputSchema": obj(["target": ["type": "string", "description": "App name (\"Notes\"), URL or file path."]], ["target"])],
@@ -285,7 +291,7 @@ struct MCPOut {
         case "read_window":
             guard let w = window(a) else { return noWindow(a) }
             return MCPOut(text: await read(w, controlsOnly: a["controls_only"] as? Bool ?? false))
-        case "click", "toggle", "set_text", "choose", "press_key", "type_text", "scroll":
+        case "click", "toggle", "set_text", "choose", "press_key", "type_text", "scroll", "react":
             return await act(name, a)
         case "open": return await open(a["target"] as? String ?? "")
         case "menu": return await menu(a)
@@ -447,6 +453,14 @@ struct MCPOut {
             if !acted.ok { await AX.postWheel(dir, at: p, window: w); acted = Acted(did: .done, how: "wheel") }
             ok = acted.ok
             said = "\(acted.did.rawValue) (\(acted.how))"
+        case "react":
+            guard let rule = ReflexRule(see: a["see"] as? String ?? "", color: a["color"] as? String ?? "", keys: a["keys"] as? String ?? "",
+                                        most: min(100, Double(a["seconds"] as? Int ?? 90))) else {
+                return MCPOut(text: "Give see (gap or touch), color as #rrggbb (required for touch), and four plain keys if not the arrows.", error: true)
+            }
+            let r = await Reflex.run(rule, in: w, start: it) { true }
+            ok = r.ok
+            said = r.line
         default: said = "?"
         }
         var out = "\(name): \(said)"
@@ -657,7 +671,7 @@ enum MCPRPC_plain {
         c("通知不回（202）", await post(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0 == 202)
         let tools = ((await post(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).1?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
         let names = Set(tools.compactMap { $0["name"] as? String })
-        c("工具清单齐：读、点、填、选、开关、按键、打字、滚、开、菜单、截图", names == ["list_windows", "read_window", "click", "set_text", "choose", "toggle", "press_key", "type_text", "scroll", "open", "menu", "screenshot"])
+        c("工具清单齐：读、点、填、选、开关、按键、打字、滚、开、菜单、截图", names == ["react", "list_windows", "read_window", "click", "set_text", "choose", "toggle", "press_key", "type_text", "scroll", "open", "menu", "screenshot"])
         let err = await post(#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).1?["error"] as? [String: Any]
         c("不认识的方法：报 -32601", err?["code"] as? Int == -32601)
         let batch = await post(#"[{"jsonrpc":"2.0","id":4,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/x"}]"#)

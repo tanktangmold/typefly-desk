@@ -185,6 +185,10 @@ final class ScreenGuide: NSObject {
     /// AI 说「这一步做完就好了」：「一起做」「帮我做」再看一眼核对（每个任务一次）
     private var verifyingDone = false
     private var verifiedDone = false
+    /// 这个任务里有没有哪一步不顺（没反应、换过做法、读回来不对、出过错）：有过就不走「简单的事直接给结果」
+    private var hadTrouble = false
+    /// 说做完时凭的是什么（空的：照旧请 AI 检查）：本机读回来的那一句，或者 AI 看过做完以后的画面
+    private var finishBasis = ""
     /// 向导上一次动手的地方（核对时 AI 又指着它：不再点第二次）
     private var lastActedFrame: NSRect?
     /// 大页面精简着问（和 Windows 0.6.1 一样）：上一步要做的地方（它上下 220 点以内的字留着）；上一次精简的没问出来（这一眼发完整的）
@@ -1440,6 +1444,8 @@ final class ScreenGuide: NSObject {
         panel.quietRun = false
         asking = nil
         doneSays = []
+        hadTrouble = false
+        finishBasis = ""
         history = []
         noteLines = 0
         resetLooks()
@@ -2093,6 +2099,8 @@ final class ScreenGuide: NSObject {
         sameInARow = 0
         atLimit = false
         doneSays = []
+        hadTrouble = false
+        finishBasis = ""
         history = []
         resetLooks()
         if pointedStep >= 0 { pointedStep = 0 }
@@ -3746,6 +3754,7 @@ final class ScreenGuide: NSObject {
                 // 网络断一下、AI 没回答：自己再试两次，不停下来
                 if Asked.full, self.errorsInARow < 2, !self.paused, !self.ending {
                     self.errorsInARow += 1
+                    self.hadTrouble = true
                     self.stepCount = max(0, self.stepCount - 1)
                     self.totalSteps = max(0, self.totalSteps - 1)
                     self.runSteps = max(0, self.runSteps - 1)
@@ -3955,6 +3964,7 @@ final class ScreenGuide: NSObject {
             if (!keynoteTask || !keynoteUnverified) && step.done && (step.target == nil || (sameAsLast && !nothingChanged)) && step.kind != .ask && step.kind != .command
                 && step.kind != .key && kind != .sensitive && !typing && step.choose.isEmpty {
                 guideLog.notice("shown: checked on the screen, done")
+                if simpleSoFar { finishBasis = "looked" }
                 finish(step.say.isEmpty || step.say == "…" ? String(localized: "好了 ✓") : step.say)
                 return
             }
@@ -4032,7 +4042,8 @@ final class ScreenGuide: NSObject {
             if Self.autoWanted && Commands.blocked(step.command) == nil && Self.autoRun != false {
                 guideLog.notice("shown: command step (running it)")
                 // 跑的是哪条命令也给你看（在后台跑，不开「终端」窗口）
-                panel.showAuto(number: number, text: step.say + "\n" + String(localized: "在后台运行：\(step.command)"))
+                let own = Waiting.seconds(step.command) != nil || ReflexRule(line: step.command) != nil
+                panel.showAuto(number: number, text: own ? step.say : step.say + "\n" + String(localized: "在后台运行：\(step.command)"))
                 runCommand(byUser: false)
                 return
             }
@@ -4107,6 +4118,8 @@ final class ScreenGuide: NSObject {
         // 已经是你要的样子了（或者只能说一句、圈不出来的最后一步）
         if step.done && step.target == nil && !typing {
             guideLog.notice("shown: answer only")
+            // 动过手、这一眼是做完以后的画面：AI 已经看过了
+            if simpleSoFar, !doneSays.isEmpty { finishBasis = "looked" }
             current = nil
             clearPoint()
             finish(step.say)
@@ -4418,6 +4431,10 @@ final class ScreenGuide: NSObject {
             }
             guideLog.notice("auto open: \(acted.did.rawValue, privacy: .public) (\(acted.how, privacy: .public))")
             if !precision { acted = await self.postIfNeeded(acted, at: acted.at ?? p, front: front) }
+            // 网页里按的是图片、一块地方（不是链接、按钮）：按「成了」却什么都没发生的不少，本机先换两个办法，不等下一眼再问 AI
+            if !precision, webRef == nil, !Self.fakeActions, acted.ok, acted.how != "ready", !Task.isCancelled, self.active {
+                acted = await self.pressHarder(step, acted, at: p, in: window, front: front)
+            }
             self.doing = false
             guard !Task.isCancelled, self.active, !precision || !self.paused && !self.ending && !self.moreWords else { return }
             if precision && !acted.ok {
@@ -4461,6 +4478,36 @@ final class ScreenGuide: NSObject {
             guard !Task.isCancelled else { return }
             self.lookAgain()
         }
+    }
+
+    /// 网页里点了图片、一块地方，画面却没变：先按它外面那层链接、按钮，还不行往那个位置送一次真的鼠标点击（光标不动，只在窗口在前面时）。
+    /// 发送、删除这类只按一次的不重来
+    @MainActor private func pressHarder(_ step: GuideStep, _ acted: Acted, at p: NSPoint, in window: TaskWindow?, front: Bool) async -> Acted {
+        guard let w = window, let e = step.item?.element, !GuideStep.onlyBecauseAsked(step.targetText ?? ""), !GuideStep.soft(step.targetText ?? ""),
+              await AX.run({ AX.isWebBlock(e) }) else { return acted }
+        let title = WindowList.title(w.id), before = windowsBeforeAction
+        let base = Self.windowLook(lastItems, w)
+        func changed(within most: Double) async -> Bool {
+            let end = Date().addingTimeInterval(most)
+            repeat {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                if WindowList.title(w.id) != title || WindowList.ids(of: w.pid) != before { return true }
+                let now = await AX.run { Self.windowLook(AX.readItems(in: w), w) }
+                if !now.isEmpty && now != base { return true }
+            } while Date() < end && !Task.isCancelled && self.active
+            return false
+        }
+        func mayGoOn() -> Bool { !Task.isCancelled && active && !paused && !ending && !moreWords && taskWindow == window }
+        guard !base.isEmpty, !(await changed(within: 1.0)), mayGoOn() else { return acted }
+        if let outer = await AX.run({ AX.pressAround(web: e) }) {
+            guideLog.notice("auto open: nothing happened, pressed what is around it: \(outer.how, privacy: .public)")
+            if outer.did == .refused { return acted }
+            if await changed(within: 1.0) || !mayGoOn() { return outer }
+        }
+        guard front, acted.how != "posted click", let post = await AX.run({ AX.postTarget(e) }) else { return acted }
+        let sent = await postIfNeeded(Acted(did: .noWay, how: acted.how, canPost: true, postTo: post), at: p, front: front)
+        guideLog.notice("auto open: nothing happened, sent a mouse click: \(sent.ok)")
+        return sent.ok ? sent : acted
     }
 
     /// 两块地方大半重叠（同一张卡片、同一行；一张卡片和它里面的一段字）
@@ -4630,19 +4677,39 @@ final class ScreenGuide: NSObject {
                 guideLog.notice("change: menu shows the choice now: \(shows)")
                 guard !Task.isCancelled, self.active else { return }
             }
+            // 开关、勾选、单选：直接读那个控件，不用问 AI「勾上了没有」
+            let read = choose.isEmpty && !precision && webRef == nil ? await self.readBack(step) : .unknown
+            guard !Task.isCancelled, self.active else { return }
             self.doing = false
             self.recordChange(step, intended: choose, typed: false)
             self.history.append(step.say + (byUser ? " (the user said yes; the guide changed it)" : " (the guide changed it)")
-                                + (choose.isEmpty || shows ? "" : " (but the pop-up does not show \"\(choose)\" now: check it on the screenshot)"))
+                                + (choose.isEmpty || shows ? "" : " (but the pop-up does not show \"\(choose)\" now: check it on the screenshot)") + read.line)
             self.doneSays.append(step.say)
             self.didAct(step)
+            if case .unchanged = read {
+                // 没点上：排着队的不照着做了，也不算做完，马上告诉 AI
+                guideLog.notice("read back: the control did not change")
+                self.hadTrouble = true
+                self.replanFields()
+                if self.paused || self.ending { return }
+                self.goingOn(String(localized: "好，看下一步…"))
+                self.lookAgain()
+                return
+            }
             if step.done {
                 if precision && self.keynoteUnverified { self.stopKeynotePrecision(); return }
                 if choose.isEmpty {
-                    self.finishOrVerify()
+                    if case .ok = read, step.item?.web == false, self.simpleSoFar {
+                        // 系统、App 里的一个开关：读回来就是要的样子，不用再看一眼
+                        self.finishBasis = "read back"
+                        self.finish(step.say.isEmpty || step.say == "…" ? String(localized: "好了 ✓") : step.say)
+                    } else {
+                        self.finishOrVerify()
+                    }
                     return
                 }
                 if shows {
+                    if step.item?.web == false, self.simpleSoFar { self.finishBasis = "read back" }
                     self.finish(String(localized: "好了 ✓ 已改成「\(choose)」"))
                     return
                 }
@@ -4650,6 +4717,8 @@ final class ScreenGuide: NSObject {
             if self.paused || self.ending { return }
             // 还没到，或者没看到改好：再看一眼
             self.goingOn(String(localized: "好，看下一步…"))
+            // 读回来已经变了、同一屏还有排着队的：不用等画面定下来，下一格动手前会再对一遍
+            if case .ok = read, self.fieldPlan.pending { self.lookAgain(); return }
             await self.settle(1.1)
             guard !Task.isCancelled else { return }
             self.lookAgain()
@@ -5114,6 +5183,7 @@ final class ScreenGuide: NSObject {
     private func tryAnotherWay(_ step: GuideStep, _ why: String, _ forAI: String, busy: String? = nil, evenSensitive: Bool = false) -> Bool {
         guard Self.autoWanted, otherWays < Self.otherWaysLimit, evenSensitive || step.kind != .sensitive && step.safeKind != .sensitive else { return false }
         otherWays += 1
+        hadTrouble = true
         dropQueued()
         queuedItems = []
         current = nil
@@ -5471,6 +5541,44 @@ final class ScreenGuide: NSObject {
             guard let self else { return }
             self.buddy.state = .thinking
             if byUser { self.panel.showBusy(String(localized: "正在运行…（在后台，不开窗口）")) }
+            // 只是等一会儿：不干等，画面一变就接着做
+            if let most = Waiting.seconds(step.command) {
+                self.startAction("wait")
+                let r = await self.waitForChange(most, until: step.expect)
+                self.doing = false
+                guideLog.notice("wait: up to \(Int(most)) s, \(r.line, privacy: .public)")
+                guard !Task.isCancelled, self.active else { return }
+                self.current = nil
+                self.lastActionAt = Date()
+                self.history.append(step.say + " (" + r.line + ")")
+                // 画面变了，再等一次是另一回事，不算原地打转
+                if r.changed { self.lastAuto = nil; self.sameInARow = 0 }
+                if self.paused || self.ending { return }
+                self.goingOn(String(localized: "好，看下一步…"))
+                self.lookAgain()
+                return
+            }
+            // 盯着画面马上反应：这台 Mac 自己一帧帧看、自己按，做完这一局再看一眼
+            if let rule = ReflexRule(line: step.command) {
+                self.startAction("watch")
+                let r: (ok: Bool, line: String)
+                if let w = self.taskWindow {
+                    let start = rule.start < 0 ? nil : self.lastItems.first { $0.id == rule.start }
+                    r = await Reflex.run(rule, in: w, start: start) { self.active && !self.paused && !self.ending && !self.moreWords }
+                } else { r = (false, "there is no window to watch") }
+                self.doing = false
+                guard !Task.isCancelled, self.active else { return }
+                self.current = nil
+                self.lastActionAt = Date()
+                self.history.append(step.say + " (" + r.line + ")")
+                if r.ok { self.doneSays.append(step.say) } else { self.hadTrouble = true }
+                if self.paused || self.ending { return }
+                self.goingOn(String(localized: "好，看下一步…"))
+                await self.settle(1.1)
+                guard !Task.isCancelled, self.active else { return }
+                self.lookAgain()
+                return
+            }
             let before = Set(WindowList.appWindows().map(\.id))
             self.startAction("command")
             let patience = Asked.full ? Commands.patience(step.command) : Commands.timeout
@@ -5480,6 +5588,7 @@ final class ScreenGuide: NSObject {
             guard !Task.isCancelled, self.active else { return }
             self.current = nil
             self.lastActionAt = Date()
+            if r.timedOut || r.exit != 0 { self.hadTrouble = true }
             let result = r.timedOut ? "it did not finish in \(Int(patience)) seconds and was stopped" : "it exited with code \(r.exit)"
             self.history.append("\(step.say) (\(byUser ? "the user pressed Run; " : "")the guide ran the command `\(step.command)`; \(result); "
                                 + "it printed: \(r.output.isEmpty ? "(nothing)" : Commands.cap(r.output)))")
@@ -5523,6 +5632,7 @@ final class ScreenGuide: NSObject {
             if let sig, sig == lastSig {
                 last += " — but nothing on the screen changed afterwards"
                 noChangeRun += 1
+                hadTrouble = true
                 guideLog.notice("after-check: nothing changed (\(self.noChangeRun) in a row)")
             } else {
                 noChangeRun = 0
@@ -5642,6 +5752,79 @@ final class ScreenGuide: NSObject {
         return GuideBrain.parse(first, shot: shot, texts: texts, items: items, app: window, mode: Self.mode)
     }
 
+    /// 到现在为止是不是一件简单、顺利的事（QuickFinish）
+    private var simpleSoFar: Bool {
+        Self.autoWanted && Self.liveOn && !hadTrouble && recipeRun == nil && long == nil && files.isEmpty && folders.isEmpty && outputs?.files.isEmpty != false
+            && webWindow == nil && !actedOnAsked && (1...QuickFinish.maxSteps).contains(doneSays.count) && talkContext.isEmpty && QuickFinish.simple(goalShown)
+    }
+
+    /// 点完开关、勾选、单选：直接读那个控件变了没有（最多等 1.2 秒；隔 0.2 秒读到两次才算变了）
+    @MainActor private func readBack(_ step: GuideStep) async -> Readback {
+        guard !Self.fakeActions, let it = step.item, let e = it.element, Readback.kinds.contains(it.kind) else { return .unknown }
+        var last = Readback.unknown
+        let end = Date().addingTimeInterval(1.2)
+        repeat {
+            let was = last
+            let now: String? = await AX.run { AX.frame(e) == nil ? nil : AX.itemState(e, kind: it.kind) }
+            last = Readback.judge(kind: it.kind, before: it.state, after: now)
+            if case .ok = last {
+                // 有的网页点了先变、马上又弹回去：隔一会儿再读一次，两次都对才算
+                if was == last { return last }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                continue
+            }
+            if last == .unknown { return last }
+            try? await Task.sleep(nanoseconds: 60_000_000)
+        } while Date() < end && !Task.isCancelled && active
+        // 到时间了只读到一次「变了」：不算数，照旧看屏幕
+        if case .ok = last { return .unknown }
+        return last
+    }
+
+    /// 这个窗口里的控件和字现在的样子（右上角的时钟、程序坞、别的 App 弹出来的、认出来的字不算）
+    static func windowLook(_ items: [ScreenItem], _ w: TaskWindow) -> String {
+        AX.signature(items.filter { it in it.element.map { AX.pid($0) == w.pid } ?? false })
+    }
+
+    /// 等（wait、sleep）：画面一变、变完安静下来，或者要等的字出来了，就回来；最多等 most 秒。
+    /// 从 AI 看到的那一屏算起：它想的时候画面已经变了的，也算变了。返回给 AI 看的一句话和变没变
+    @MainActor private func waitForChange(_ most: Double, until words: String) async -> (line: String, changed: Bool) {
+        let t0 = Date()
+        let clock = { Date().timeIntervalSince(t0) }
+        func said(_ s: String) -> String { String(format: "waited %.1f s: ", clock()) + s }
+        guard !Self.fakeActions, let w = taskWindow, AutoClick.allowed else {
+            try? await Task.sleep(nanoseconds: UInt64(most * 1_000_000_000))
+            return (said("time is up"), true)
+        }
+        func look(_ items: [ScreenItem]) -> String { Self.windowLook(items, w) }
+        func picture() async -> String {
+            guard let shot = try? await ScreenShot.capture(window: w.id, forAI: false) else { return "" }
+            // 每个颜色只留 8 档：一点点深浅不算变
+            return SidePreview.signature(shot.image).map { String($0 >> 5) }.joined()
+        }
+        let want = words.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // 说了等什么字的：先等那个字，画面变了也多等一会儿
+        let quiet = want.isEmpty ? 0.8 : 1.5
+        let first = await AX.run { AX.readItems(in: w) }
+        let seen = look(lastItems)
+        var controls = Waiting.Watch(base: seen.isEmpty ? look(first) : seen, quiet: quiet)
+        var pixels = Waiting.Watch(base: await picture(), quiet: quiet)
+        guideLog.notice("wait: the window is \(seen == look(first) ? "still what the AI saw" : "already different", privacy: .public)")
+        var turn = 0
+        while clock() < most, !Task.isCancelled, active, !paused, !ending, !moreWords {
+            let items = await AX.run { AX.readItems(in: w) }
+            // 原来就有的字不算出来了
+            if !want.isEmpty, items.contains(where: { $0.name.lowercased().contains(want) }), !lastItems.contains(where: { $0.name.lowercased().contains(want) }) {
+                return (said("\"\(words)\" is on the screen now"), true)
+            }
+            if controls.ready(look(items), at: clock()) { return (said("the screen changed"), true) }
+            turn += 1
+            if turn % 3 == 0, pixels.ready(await picture(), at: clock()) { return (said("the picture changed"), true) }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+        return (said("nothing changed"), false)
+    }
+
     /// 动手以后等画面定下来：连着两次读到一样就接着走，最多等 most 秒（以前不管快慢都固定等 1.1 秒）
     @MainActor private func settle(_ most: Double) async {
         guard (Self.liveOn || Self.mode == .goal), !Self.fakeActions, let w = taskWindow, AutoClick.allowed else {
@@ -5717,6 +5900,7 @@ final class ScreenGuide: NSObject {
     /// 向导做了一步（点了、改了、按了键、填了字）：下次看屏幕时比一比动没动
     private func didAct(_ step: GuideStep) {
         noteDraft(step)
+        finishBasis = ""
         actedSinceLook = true
         expectNote = step.expect
         lastActedFrame = step.target
@@ -6710,6 +6894,26 @@ final class ScreenGuide: NSObject {
             showResultCard()
             return
         }
+        // 简单的一件事，每一步都顺，做完也核对过了（本机读回来，或者 AI 看过做完的画面）：不再请 AI 打一次分
+        let basis = finishBasis
+        finishBasis = ""
+        if !basis.isEmpty, simpleSoFar {
+            guideLog.notice("self-check: not needed (\(basis, privacy: .public))")
+            checkingScore = false
+            reportCheckID = nil
+            if let rec = record, !rec.saved {
+                if history.count > historyAtStep, let last = history.last { rec.observe(last) }
+                historyAtStep = history.count
+                rec.changes = changeLines()
+                rec.pending = false
+                rec.reason = basis
+                rec.save("done")
+                Self.onScoredForTest?(rec)
+            }
+            canSaveRecipe = Self.offerRecipes && recordedSteps >= 2
+            showResultCard()
+            return
+        }
         guard let rec = record, !rec.saved else {
             resolveReportCheck(nil)
             if finished { showResultCard() }
@@ -6732,8 +6936,9 @@ final class ScreenGuide: NSObject {
         Task { @MainActor [weak self] in
             var scored: TaskScore?
             do {
-                // 等页面把「已保存」之类的画出来
-                try await Task.sleep(nanoseconds: 800_000_000)
+                // 等页面把「已保存」之类的画出来（从最后动手那一下算起，看过一眼的就不用再等）
+                let since = self.map { Date().timeIntervalSince($0.lastActionAt) } ?? 0
+                if since < 0.8 { try await Task.sleep(nanoseconds: UInt64(max(0, 0.8 - max(0, since)) * 1_000_000_000)) }
                 let shot = try await Self.shoot(spot)
                 let (texts, items) = await Self.readScreen(shot, window: spot.window)
                 let score = try await GuideScorer.score(goal: goal, history: history, window: spot.name, background: !spot.front, covered: spot.covered,

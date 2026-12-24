@@ -181,7 +181,7 @@
  "同意并连接…": "Agree and Connect…",
  "名字：": "Name:",
  "后台做": "Run in background",
- "向导做成一件事，就自动记在这里；取消、结束、没做完的不记。只存在这台 Mac 上，密码、验证码、卡号不记。": "Finished tasks are recorded here. Cancelled or unfinished ones are not. Kept only on this Mac, without passwords, codes or card numbers.",
+ "向导做成一件事，就自动记在这里；没做成的不列出来，只另外记下步骤和卡在哪里，方便查问题。都只存在这台 Mac 上，密码、验证码、卡号不记；点「全部删除」一起删。": "Finished tasks are listed here. Unfinished ones are not listed; only their steps and where they got stuck are noted separately, to help find problems. Everything stays on this Mac, without passwords, codes or card numbers. “Delete all” removes both.",
  "向导关掉了，没做完": "Typefly was closed before it finished",
  "向导在做：%@": "Typefly is working: %@",
  "向导在看…": "Typefly is looking…",

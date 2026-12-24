@@ -126,6 +126,7 @@ enum TaskHistory {
     static func deleteAll() {
         var n = 0
         for f in files() where (try? FileManager.default.removeItem(at: f)) != nil { n += 1 }
+        FailureLog.deleteAll()
         guideLog.notice("task history: deleted all (\(n) files)")
     }
 }
@@ -187,7 +188,7 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
         let line = NSBox()
         line.boxType = .separator
         line.translatesAutoresizingMaskIntoConstraints = false
-        let note = NSTextField(wrappingLabelWithString: String(localized: "向导做成一件事，就自动记在这里；取消、结束、没做完的不记。只存在这台 Mac 上，密码、验证码、卡号不记。"))
+        let note = NSTextField(wrappingLabelWithString: String(localized: "向导做成一件事，就自动记在这里；没做成的不列出来，只另外记下步骤和卡在哪里，方便查问题。都只存在这台 Mac 上，密码、验证码、卡号不记；点「全部删除」一起删。"))
         note.font = .systemFont(ofSize: 11.5)
         note.textColor = .secondaryLabelColor
         note.translatesAutoresizingMaskIntoConstraints = false
@@ -254,7 +255,7 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
         for v in list.arrangedSubviews { list.removeArrangedSubview(v); v.removeFromSuperview() }
         let items = shown
         countLabel.stringValue = entries.isEmpty ? "" : String(localized: "共 \(entries.count) 条")
-        deleteAllButton.isEnabled = !entries.isEmpty
+        deleteAllButton.isEnabled = !entries.isEmpty || FailureLog.any
         if entries.isEmpty {
             list.addArrangedSubview(label(String(localized: "还没有做成的任务。向导帮你做成一件事（指给我看、一起做、帮我做）以后，会自动记在这里。"), gray: true))
             return
@@ -350,7 +351,7 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
     }
 
     private func deleteAllTapped() {
-        guard !entries.isEmpty, confirm(String(localized: "删掉全部 \(entries.count) 条记录？"), String(localized: "全部删除")) else { return }
+        guard !entries.isEmpty || FailureLog.any, confirm(String(localized: "删掉全部 \(entries.count) 条记录？"), String(localized: "全部删除")) else { return }
         TaskHistory.deleteAll()
         entries = TaskHistory.load()
         refresh()
