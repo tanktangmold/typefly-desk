@@ -45,7 +45,8 @@ Press Esc at any time to stop.
 
 From [Releases](https://github.com/tanktangmold/typefly-desk/releases/latest):
 
-- [Windows 0.10.0](https://github.com/tanktangmold/typefly-desk/releases/download/v2026.12.18/Typefly-Desk-Windows-0.10.0.zip)
+- [Windows 0.10.0 stable](https://github.com/tanktangmold/typefly-desk/releases/download/v2026.12.18/Typefly-Desk-Windows-0.10.0.zip)
+- [Windows 0.11.0 RC1](https://github.com/tanktangmold/typefly-desk/releases/tag/v0.11.0-windows-rc.1) — Unsigned preview for isolated testing only. Windows installation and desktop behavior are unverified.
 - **Mac** (Apple Silicon, macOS 26.4 or later). Download Typefly-Desk-Installer from the latest release. Quit Typefly Desk, unzip and open **Install Typefly Desk** to update in place.
 
 ## Give other AI hands (MCP)
