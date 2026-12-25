@@ -27,7 +27,6 @@ final class VoiceInput: @unchecked Sendable {
         }
     }
 
-    static let micSettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
     /// 系统设置 › 声音 › 输入：用哪个麦克风
     static let soundInputURL = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension?input")!
 

@@ -35,6 +35,10 @@ import Network
     private(set) var token = ""
     /// 最近一次读到的单子（每个窗口一张）：按编号动手时用
     var lists: [CGWindowID: [ScreenItem]] = [:]
+    /// 每个窗口里，哪个控件是几号（见 ItemNumbers）
+    var numbers: [CGWindowID: ItemNumbers] = [:]
+    /// 每个窗口里上一次动的是哪一个：没说按在谁身上的键，跟着它走
+    var touched: [CGWindowID: ScreenItem] = [:]
     /// 最近一次有 AI 来用的时间（设置里显示）
     var lastUse: Date?
     var calls = 0
@@ -223,8 +227,8 @@ struct MCPOut {
     Typefly Desk controls Mac apps through the Accessibility API, without screenshots. \
     Call read_window to get a numbered list of the controls in a window (buttons, text boxes, switches, pop-up menus, links, rows, text). \
     Then act on a control by its number with click, set_text, choose, toggle or scroll. Every action returns the window's new list, \
-    so you rarely need to read again. Numbers belong to the latest list of that window. Use screenshot only when the list is empty \
-    or the window draws its own interface (games, canvases). Payment, delete and send buttons and password fields are left to the user.
+    so you rarely need to read again. A control keeps its number as long as it exists, so you can send several clicks at once. Use screenshot only when the list is empty \
+    or the window draws its own interface (games, canvases, maps); click there with at. Payment, delete and send buttons and password fields are left to the user.
     """
 
     static func obj(_ props: [String: Any], _ required: [String] = []) -> [String: Any] {
@@ -244,8 +248,8 @@ struct MCPOut {
                              "controls_only": ["type": "boolean", "description": "Leave out plain text (default false)."]]),
          "annotations": ["readOnlyHint": true]],
         ["name": "click", "title": "Click a control",
-         "description": "Press a button, link, tab, menu item, row or cell by its number. Works with the window in the background.",
-         "inputSchema": obj(["window_id": win, "id": item, "read_after": after], ["id"])],
+         "description": "Press a button, link, tab, menu item, row or cell by its number. For a thing without a number (canvas, map, game, picture): at. Works with the window in the background.",
+         "inputSchema": obj(["window_id": win, "id": item, "at": ["type": "array", "items": ["type": "integer"], "minItems": 2, "maxItems": 2, "description": "Instead of id: [x, y] in screen points, inside the window. Prefer id."], "read_after": after])],
         ["name": "set_text", "title": "Fill a text box",
          "description": "Replace the text in a text box, search field or text area. submit=true presses Return afterwards.",
          "inputSchema": obj(["window_id": win, "id": item, "text": ["type": "string"], "submit": ["type": "boolean"], "read_after": after], ["id", "text"])],
@@ -270,7 +274,7 @@ struct MCPOut {
                              "keys": ["type": "string", "description": "Four keys for up, right, down, left. Default \"Up,Right,Down,Left\"."],
                              "id": ["type": "integer", "description": "Control to press first to start the round (its number in the latest list)."],
                              "seconds": ["type": "integer", "description": "The most seconds, up to 100 (default 90)."],
-                             "rules": ["type": "array", "maxItems": 8, "description": "Instead of see: several rules watched at the same time, for games and for everyday work (press Next until the end, skip as soon as possible, press the button that matches). when: \"#rrggbb\" (that color shows), a word or button text, \"/regex/\" on the text there, \"change\" (the area changes), \"same\" (what shows in the area looks like one of the controls in do), \"keep #marker on #zone\" (steer a marker so it stays on a moving zone). do: \"click it\", \"click ID\" (for same: \"click 12,13,14\"), \"at 320x540\" (screen points), \"press KEY\", \"hold Left,Right\" (keep only).",
+                             "rules": ["type": "array", "maxItems": 8, "description": "Instead of see: several rules watched at the same time, for games and for everyday work (press Next until the end, skip as soon as possible, press the button that matches). when: \"#rrggbb\" (that color shows), a word or button text, \"/regex/\" on the text there, \"change\" (the area changes), \"same\" (what shows in the area looks like one of the controls in do), \"keep #marker on #zone\" (steer a marker so it stays on a moving zone), \"lights\" (parts light up one after another or together and go out again). do: \"click it\", \"click ID\" (for same: \"click 12,13,14\"), \"at 320x540\" (screen points), \"press KEY\", \"hold Left,Right\" (keep only), \"repeat\" (lights only: click the parts that lit up, in the same order, every round).",
                                        "items": obj(["when": ["type": "string"], "do": ["type": "string"], "area": ["type": "array", "items": ["type": "integer"], "description": "[x, y, width, height] in screen points: where to look."]], ["when", "do"])],
                              "until": ["type": "string", "description": "With rules: stop when this text shows."], "read_after": after])],
         ["name": "wait", "title": "Wait for the window",
@@ -374,7 +378,8 @@ struct MCPOut {
 
     static func read(_ w: TaskWindow, controlsOnly: Bool = false) async -> String {
         if AX.isMinimized(w) { AX.unminimize(w) }
-        let items = await AX.run { AX.readItems(in: w) }
+        var items = await AX.run { AX.readItems(in: w) }
+        MCPServer.shared.numbers[w.id, default: ItemNumbers()].number(&items)
         MCPServer.shared.lists[w.id] = items
         let shown = controlsOnly ? items.filter(\.isControl) : items
         var out = "window_id \(w.id): \(label(w.pid)) — \"\(WindowList.title(w.id))\""
@@ -410,7 +415,13 @@ struct MCPOut {
                 return MCPOut(text: "No control \(n) in the last list of window \(w.id). Read it again.", error: true)
             }
             var now = found
-            if !(await AX.run({ AX.stillThere(found) })) {
+            // 上一下刚点完、网页正在重画的那一瞬间读不准：最多再看几眼（共 0.2 秒）
+            var there = await AX.run { AX.stillThere(found) }
+            for _ in 0..<4 where !there {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                there = await AX.run { AX.stillThere(found) }
+            }
+            if !there {
                 // 还是那个东西、只是挪了位置：跟过去做
                 guard !GuideStep.requiresManualReview(found.name), let to = await AX.movedTo(found, in: w) else {
                     return MCPOut(text: "Control \(n) moved or changed since the last read. New list:\n" + (await read(w)), error: true)
@@ -418,10 +429,17 @@ struct MCPOut {
                 now.frame = to
             }
             it = now
+        } else if name == "click", let n = a["at"] as? [Any] {
+            return await clickAt(n.compactMap { ($0 as? NSNumber)?.doubleValue }, w, readAfter: a["read_after"] as? Bool ?? true)
         } else if ["click", "toggle", "set_text", "choose"].contains(name) {
             return MCPOut(text: "Give the control's id.", error: true)
         }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == w.pid
+        // 刚动过网页里的东西，接着按键、打字：键要进网页，不进地址栏
+        if let it { MCPServer.shared.touched[w.id] = it }
+        else if ["press_key", "type_text"].contains(name), let last = MCPServer.shared.touched[w.id], last.web, let e = last.element {
+            await AX.run { AX.intoPage(e) }
+        }
         let p = it.map { NSPoint(x: $0.appKitFrame.midX, y: $0.appKitFrame.midY) }
             ?? WindowList.frame(w.id).map { NSPoint(x: $0.midX, y: $0.midY) } ?? .zero
         if let it, name != "scroll" { Ripple.show(at: p) }
@@ -507,6 +525,33 @@ struct MCPOut {
         }
         Task { try? await Task.sleep(nanoseconds: 21_000_000_000); if !ScreenGuide.shared.active { LiveEye.shutIdle() } }
         return MCPOut(text: out, error: !ok)
+    }
+
+    /// 点一个位置：画布、地图、游戏里没有编号的东西
+    static func clickAt(_ n: [Double], _ w: TaskWindow, readAfter: Bool) async -> MCPOut {
+        guard n.count == 2, n.allSatisfy(\.isFinite) else { return MCPOut(text: "at takes [x, y] in screen points.", error: true) }
+        guard let f = WindowList.frame(w.id) else { return MCPOut(text: "That window is gone. Call list_windows.", error: true) }
+        let p = CGPoint(x: n[0] - f.minX, y: n[1] - (WindowList.mainHeight - f.maxY))
+        guard CGRect(origin: .zero, size: f.size).contains(p) else {
+            return MCPOut(text: "That point is outside the window. The window is at [\(Int(f.minX)), \(Int(WindowList.mainHeight - f.maxY)), \(Int(f.width)), \(Int(f.height))].", error: true)
+        }
+        Ripple.show(at: NSPoint(x: f.minX + p.x, y: f.maxY - p.y))
+        await LiveEye.look(at: w)
+        let eye = LiveEye.seeing(w), windows = WindowList.ids(of: w.pid)
+        eye?.beforeAct()
+        guard await CueHands.press(p, in: w) else {
+            return MCPOut(text: "Not clicked: there is a payment, delete or send control or a password field there (left to the user), or the click could not be delivered.", error: true)
+        }
+        var out = "click: done (at \(Int(n[0])), \(Int(n[1])))"
+        if readAfter {
+            if let eye {
+                await ScreenGuide.calm(eye, w, 0.6, except: nil, windows: windows)
+                if eye.change() == nil, WindowList.ids(of: w.pid) == windows { out += " (nothing in the window changed)" }
+            } else { try? await Task.sleep(nanoseconds: 350_000_000) }
+            let now = WindowList.top(of: w.pid).map { TaskWindow(id: $0, pid: w.pid) } ?? w
+            out += "\n\n" + (await read(WindowList.exists(w.id) && WindowList.sitsOn(now.id, w.id) ? w : now))
+        }
+        return MCPOut(text: out)
     }
 
     /// 等：出现说好的字，或者画面变了、又停下来
@@ -700,9 +745,142 @@ enum MCPRPC_plain {
     }
 }
 
+/// 同一个控件一直是同一个编号（0.19.25）。以前每读一次就从头编一遍：别的 AI 一次发来几个点击，
+/// 中间只要重读过一次，后面几下就会点到别的东西上。现在编号跟着控件走，控件没了编号也作废，不会给别人用。
+struct ItemNumbers {
+    private struct Key: Hashable {
+        let e: AXUIElement
+        static func == (a: Key, b: Key) -> Bool { CFEqual(a.e, b.e) }
+        func hash(into h: inout Hasher) { h.combine(CFHash(e)) }
+    }
+    private var of: [Key: Int] = [:], next = 0
+
+    mutating func number(_ items: inout [ScreenItem]) {
+        if of.count > 20_000 { of = [:] }
+        var used = Set<Int>()
+        for i in items.indices {
+            if let e = items[i].element {
+                let k = Key(e: e)
+                if let n = of[k], used.insert(n).inserted { items[i].id = n; continue }
+                if of[k] == nil { of[k] = next }
+            }
+            items[i].id = next
+            used.insert(next)
+            next += 1
+        }
+    }
+}
+
 // MARK: - 自测：TypeflyGuide --mcp-selftest
 
 @MainActor enum MCPSelfTest {
+    /// 亮过的几块（见 LightLog）：假画面，一帧一帧喂
+    private static func lights(_ c: (String, Bool) -> Void) {
+        let w = 320, h = 240
+        func tile(_ i: Int) -> CGRect { CGRect(x: 20 + i % 3 * 60, y: 20 + i / 3 * 60, width: 50, height: 50) }
+        var log = LightLog(), t = 0.0
+        /// lit：哪几块亮着、多亮（0…1）；thin：翻面时变窄到几成
+        func show(_ lit: [Int: Double], for s: Double, bare: Bool = false, thin: [Int: Double] = [:]) {
+            for _ in 0..<max(1, Int(s * 60)) {
+                var px = [UInt32](repeating: 0xff2b87d1, count: w * h)
+                if !bare { for i in 0..<9 {
+                    let v = lit[i] ?? 0, f = tile(i), r = f.insetBy(dx: 0, dy: f.height * (1 - (thin[i] ?? 1)) / 2)
+                    let k = UInt32(0x25 + v * 218) << 16 | UInt32(0x73 + v * 140) << 8 | UInt32(0xc1 + v * 62) | 0xff000000
+                    for y in Int(r.minY)..<Int(r.maxY) { for x in Int(r.minX)..<Int(r.maxX) { px[y * w + x] = k } }
+                } }
+                px.withUnsafeBytes { log.see($0.baseAddress!, width: w, height: h, stride: w * 4, at: t) }
+                t += 1.0 / 60
+            }
+        }
+        func order() -> [[Int]] {
+            Dictionary(grouping: log.lights, by: \.turn).sorted { $0.key < $1.key }.map { $0.value.map { l in (0..<9).first { tile($0).contains(CGPoint(x: l.box.midX, y: l.box.midY)) } ?? -1 } }
+        }
+        show([:], for: 0.5)
+        for i in [4, 0, 0, 8] { show([i: 1], for: 0.3); show([:], for: 0.2) }
+        c("亮过的几块：顺序对，同一块连亮两次算两次", order() == [[4], [0], [0], [8]])
+        c("刚暗下去：还不算完", !log.over(at: t))
+        show([:], for: 1)
+        c("安静一会儿：亮完了", log.over(at: t))
+        log = LightLog(); t = 0
+        show([:], for: 0.3)
+        // 一块接一块，中间不暗；慢慢亮、慢慢暗
+        for i in [2, 5, 7] { for k in 1...6 { show([i: Double(k) / 6], for: 0.02) }; show([i: 1], for: 0.3) }
+        c("最后一块还亮着：不算完", !log.over(at: t))
+        for k in 1...6 { show([7: 1 - Double(k) / 6], for: 0.02) }
+        show([:], for: 1.2)
+        c("一块接一块、慢慢亮的：顺序对", order() == [[2], [5], [7]] && log.over(at: t))
+        log = LightLog(); t = 0
+        show([:], for: 0.3)
+        let run = [3, 6, 3, 1, 8]
+        for f in 0..<Int((Double(run.count) * 0.3 + 0.4) * 60) {
+            // 每 0.3 秒换一块；一块亮 0.12 秒、再用 0.28 秒慢慢暗下去：一直有东西在动
+            var now: [Int: Double] = [:]
+            for (n, i) in run.enumerated() { let a = Double(f) / 60 - Double(n) * 0.3; if a >= 0, a < 0.4 { now[i] = max(now[i] ?? 0, a < 0.12 ? 1 : 1 - (a - 0.12) / 0.28) } }
+            show(now, for: 0.017)
+        }
+        show([:], for: 1.2)
+        c("前一块还没暗完、后一块已经亮了：一块不漏", order() == run.map { [$0] })
+        // 慢慢亮、慢慢暗、一块叠着一块，一连 24 块：哪一刻记下来都不能漏
+        log = LightLog(); t = 0
+        show([:], for: 0.3)
+        let long = (0..<24).map { [0, 4, 2, 6, 1, 8, 3, 5, 7][$0 % 9] }
+        for f in 0..<Int((Double(long.count) * 0.31 + 0.6) * 60) {
+            var now: [Int: Double] = [:]
+            for (n, i) in long.enumerated() { let a = Double(f) / 60 - Double(n) * 0.31; if a >= 0, a < 0.55 { now[i] = max(now[i] ?? 0, a < 0.25 ? a / 0.25 : a < 0.3 ? 1 : 1 - (a - 0.3) / 0.25) } }
+            show(now, for: 0.017)
+        }
+        show([:], for: 1.2)
+        c("慢慢亮慢慢暗、叠在一起的 24 块：一块不漏", order() == long.map { [$0] })
+        log = LightLog(); t = 0
+        show([:], for: 0.3, bare: true); show([:], for: 0.4); show([1: 1, 3: 1, 4: 1], for: 1); show([:], for: 1.2)
+        c("一起亮的算一次，刚出来的格子不算亮", order() == [[1, 3, 4]] && log.over(at: t))
+        // 一下变白、翻一圈（边上露出底色）、停一秒、再翻回来：还是这三块
+        log = LightLog(); t = 0
+        show([:], for: 0.4)
+        let turned = [0, 4, 5]
+        for v in [1.0, 0] {
+            for k in 0..<18 { show(.init(uniqueKeysWithValues: turned.map { ($0, v) }), for: 0.017, thin: .init(uniqueKeysWithValues: turned.map { ($0, abs(cos(Double(k) / 18 * .pi))) })) }
+            show(.init(uniqueKeysWithValues: turned.map { ($0, v) }), for: 1.2)
+        }
+        c("翻面的格子：一格算一块", order() == [turned] && log.over(at: t))
+        // 刚点过的格子，0.35 秒以后真的亮了：算
+        t = 0; log = LightLog(own: [(tile(3), -0.1), (tile(7), 0)])
+        for k in 0..<21 { show([3: max(0, 0.6 - Double(k) / 10), 7: max(0, 1 - Double(k) / 10)], for: 0.017) }
+        for i in [3, 7, 3] { show([i: 1], for: 0.3); show([:], for: 0.2) }
+        show([:], for: 1.2)
+        c("刚点过的格子接着又亮：一次不漏", order() == [[3], [7], [3]])
+        t = 10; log = LightLog(own: [(tile(6), t)])
+        show([:], for: 0.05); show([6: 1], for: 0.15); show([:], for: 0.4); show([2: 1], for: 0.3); show([:], for: 1.2)
+        c("自己刚点的那一下闪了一下：不算", order() == [[2]])
+        // 刚点过两块、还在褪色的时候开始记；接着这两块又都亮了
+        t = 0; log = LightLog(own: [(tile(4), -0.1), (tile(2), 0)])
+        for k in 0..<12 { show([4: max(0, 0.3 - Double(k) / 30), 2: 1 - Double(k) / 14], for: 0.017) }
+        show([4: 0.1, 2: 0.14], for: 0.1); show([:], for: 0.5)
+        for i in [4, 2, 6] { show([i: 1], for: 0.3); show([:], for: 0.2) }
+        show([:], for: 1.2)
+        c("还在褪色的时候开始记：下一次照样一块不漏、不多", order() == [[4], [2], [6]])
+        c("规则：lights 只配 repeat", ReflexCue(["when": "lights", "do": "repeat"])?.object["do"] as? String == "repeat"
+            && ReflexCue(["when": "lights", "do": "click it"]) == nil && ReflexCue(["when": "#ff0000", "do": "repeat"]) == nil)
+    }
+
+    /// 编号跟着控件走（见 ItemNumbers）
+    private static func numbers(_ c: (String, Bool) -> Void) {
+        func item(_ pid: pid_t) -> ScreenItem { var i = ScreenItem(kind: "button", name: "\(pid)", frame: .zero); i.element = AXUIElementCreateApplication(pid); return i }
+        var n = ItemNumbers(), a = [item(101), item(102), item(103)]
+        n.number(&a)
+        var b = [item(104), item(103), ScreenItem(kind: "text (OCR)", name: "x", frame: .zero), item(101)]
+        n.number(&b)
+        func text(_ s: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 11) -> ScreenItem {
+            var i = ScreenItem(kind: "text", name: s, frame: CGRect(x: x, y: y, width: w, height: 22))
+            i.web = true
+            return i
+        }
+        let said = AX.joined([text("t", 39, 0), text("f", 29, 0), text("i", 39, 0, 0), text("Hi", 0, 0), text("o", 0, 34), text("a", 18, 0), text("n", 11, 34), text("7", 60, 34), text("8", 90, 34), text("Long name", 101, 34, 80)])
+        c("一个字一项的网页：同一行拼回一句，隔开的不拼", said.map(\.name) == ["Long name", "Hi afit", "on", "7", "8"])
+        c("编号：第一次从 0 往下排", a.map(\.id) == [0, 1, 2])
+        c("编号：重读以后还是原来的号，新来的用新号，没了的号不给别人", b.map(\.id) == [3, 2, 4, 0])
+    }
+
     static func run() async -> Bool {
         var fails = 0
         func c(_ name: String, _ ok: Bool) { print((ok ? "ok   " : "FAIL ") + name); if !ok { fails += 1 } }
@@ -734,6 +912,8 @@ enum MCPRPC_plain {
         c("不认识的方法：报 -32601", err?["code"] as? Int == -32601)
         let batch = await post(#"[{"jsonrpc":"2.0","id":4,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/x"}]"#)
         c("一批里的通知不回，ping 回", batch.0 == 200)
+        lights(c)
+        numbers(c)
         func tool(_ name: String, _ args: String) async -> (String, Bool) {
             let r = await post(#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"\#(name)","arguments":\#(args)}}"#).1?["result"] as? [String: Any]
             return (((r?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? "", r?["isError"] as? Bool ?? true)

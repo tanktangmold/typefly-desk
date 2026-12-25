@@ -48,7 +48,6 @@ enum ChatGPTAuth {
     static let resource = "https://api.openai.com/v1"
     static let scope = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
     static let appName = "Typefly Desk"
-    static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
     // MARK: 保存在钥匙串
 

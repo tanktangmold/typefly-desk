@@ -224,11 +224,16 @@ struct EyeMemory {
         let t = CACurrentMediaTime()
         return cells(r).contains { Self.busy(heatNow($0, t)) }
     }
-    /// 动手以后才开始一直动的格子有几个
-    func newlyBusy(since m: Mark) -> Int {
-        guard m.busy.count == heat.count else { return 0 }
+    /// 动手以后才开始一直动的格子
+    func newlyBusy(since m: Mark) -> [Int] {
+        guard m.busy.count == heat.count else { return [] }
         let t = CACurrentMediaTime()
-        return heat.indices.filter { !m.busy[$0] && t - heatAt[$0] < 0.35 && Self.busy(heatNow($0, t)) }.count
+        return heat.indices.filter { !m.busy[$0] && t - heatAt[$0] < 0.35 && Self.busy(heatNow($0, t)) }
+    }
+    /// 这些格子在窗口里占哪一块
+    func box(_ cells: [Int]) -> CGRect {
+        let c = CGFloat(Self.cell)
+        return cells.reduce(CGRect.null) { $0.union(CGRect(x: CGFloat($1 % cols) * c, y: CGFloat($1 / cols) * c, width: c, height: c)) }
     }
     private func cells(_ r: CGRect) -> [Int] {
         let c = CGFloat(Self.cell), b = r.intersection(CGRect(x: 0, y: 0, width: width, height: height))
@@ -273,6 +278,8 @@ final class LiveEye: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
     private var closed = false, broken = false, fps = 30
     /// 动手之前、AI 看到的那一屏
     private var acted: EyeMemory.Mark?, looked: EyeMemory.Mark?
+    /// 在走的时间、倒计时在哪
+    private var clocks: [CGRect] = []
     /// 规则式的反应：每来一帧先给它看
     typealias Tap = (_ base: UnsafeRawPointer, _ width: Int, _ height: Int, _ stride: Int, _ t: Double) -> Void
     private var tap: Tap?
@@ -465,8 +472,21 @@ final class LiveEye: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
         guard let p = m.find(r, in: mark.picture) else { return .lost }
         return hypot(p.x - r.midX, p.y - r.midY) < 5 ? .same : .moved(p)
     }
-    /// 有一直在动、动手前没有的东西（转圈、进度条）：多半还在加载
-    var loading: Bool { lock.withLock { acted.map { (2...160).contains(memory.newlyBusy(since: $0)) } ?? false } }
+    /// 有一直在动、动手前没有的东西（转圈、进度条）：多半还在加载。在走的时间、倒计时不算（见 knowClock）
+    var loading: Bool { lock.withLock { stirring() != nil } }
+    private func stirring() -> CGRect? {
+        guard let acted else { return nil }
+        let cells = memory.newlyBusy(since: acted)
+        guard (2...160).contains(cells.count) else { return nil }
+        let b = memory.box(cells)
+        return clocks.contains { $0.insetBy(dx: -12, dy: -8).contains(b) } ? nil : b
+    }
+    /// 一直在动的那一块其实是在走的时间、倒计时（写着数字的一小段字）：记下来，以后不当成加载
+    func knowClock() async {
+        guard let b = lock.withLock({ stirring() }), b.width < 260, b.height < 90, let f = WindowList.frame(window.id) else { return }
+        let w = window, p = CGPoint(x: f.minX + b.midX, y: WindowList.mainHeight - f.maxY + b.midY)
+        if await AX.run({ AX.showsNumber(at: p, in: w) }) { lock.withLock { clocks.append(b); if clocks.count > 8 { clocks.removeFirst() } } }
+    }
 
     /// 一闪而过的提示：认出来的字（现在屏幕上还有的不算）
     static func words(of found: [Flash], besides seen: [String]) async -> [String] {
@@ -540,6 +560,17 @@ extension AX {
             if let f = last, abs(f.midX - was.midX) < 1, abs(f.midY - was.midY) < 1 { return f }
         }
         return nil
+    }
+
+    /// 屏幕上这一点是不是写着数字的一小段字（秒表、倒计时、百分比）
+    static func showsNumber(at p: CGPoint, in w: TaskWindow) -> Bool {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(w.pid), Float(p.x), Float(p.y), &hit) == .success, let hit else { return false }
+        return ([hit] + children(hit).prefix(6)).contains { e in
+            guard role(e) == kAXStaticTextRole else { return false }
+            let s = value(e).isEmpty ? name(e) : value(e)
+            return s.count <= 24 && s.contains(where: \.isNumber)
+        }
     }
 
     /// 窗口里的网页那一块（不算浏览器的标签栏、地址栏）。不是网页：nil

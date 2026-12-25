@@ -1061,7 +1061,7 @@ enum AX {
         guard let f = fieldFrom(e) else { return FieldFound(did: .noWay, how: "no text box") }
         if subrole(f) == kAXSecureTextFieldSubrole { return FieldFound(did: .refused, how: "password box") }
         var focused = false
-        if canFocus && bool(f, kAXFocusedAttribute) == true {
+        if canFocus && bool(f, kAXFocusedAttribute) == true && !strayed(f) {
             // 已经在焦点上（网页里点一下才冒出来的框）：不再设一次，设了它会被收起来
             focused = true
         } else if canFocus {
@@ -1092,6 +1092,32 @@ enum AX {
             if depth < 6 { queue += children(x).map { ($0, depth + 1) } }
         }
         return nil
+    }
+
+    /// e 在网页里，真正收键的却是浏览器自己的框（地址栏）
+    static func strayed(_ e: AXUIElement) -> Bool {
+        guard let p = pid(e), let f = element(AXUIElementCreateApplication(p), kAXFocusedUIElementAttribute), !CFEqual(e, f) else { return false }
+        return !inPage(f) && inPage(e)
+    }
+    /// 刚才动的是网页里的 e，光标却在地址栏里：放回网页
+    static func intoPage(_ e: AXUIElement) {
+        guard strayed(e) else { return }
+        // 它自己收不了键（一段字）：往上找，最后是整个网页
+        var x: AXUIElement? = e
+        for _ in 0..<60 {
+            guard let y = x else { return }
+            if role(y) == "AXWebArea" || settable(y, kAXFocusedAttribute) {
+                AXUIElementSetAttributeValue(y, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                usleep(120_000)
+                return
+            }
+            x = parent(y)
+        }
+    }
+    static func inPage(_ e: AXUIElement) -> Bool {
+        var x: AXUIElement? = e
+        for _ in 0..<60 { guard let y = x else { return false }; if role(y) == "AXWebArea" { return true }; x = parent(y) }
+        return false
     }
 
     private static func focusIsIn(_ f: AXUIElement) -> Bool {
@@ -1204,7 +1230,8 @@ enum AX {
 
     /// 把光标放进这个框（粘贴要用）
     static func focus(_ f: AXUIElement) -> Bool {
-        if bool(f, kAXFocusedAttribute) == true { return true }
+        // 网页里的框自己说选中了不算数：浏览器的光标可能还在地址栏里，按的键会进地址栏（回车就成了刷新网页）
+        if bool(f, kAXFocusedAttribute) == true, !strayed(f) { return true }
         AXUIElementSetMessagingTimeout(f, wait)
         _ = AXUIElementSetAttributeValue(f, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         usleep(150_000)

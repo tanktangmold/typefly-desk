@@ -2,16 +2,20 @@
 # 编译 Typefly Desk（会动手的桌面助手小飞）。
 # --install：装到 ~/Applications，并在后台打开
 # --cloud-test：非优化测试构建，只打包，不安装或打开
+# DEVTEST=1 zsh build.sh：带自测命令的版本（--mode-test、--long-test 等），不要拿去发布
 set -e
 cd "${0:A:h}"
 OUT=build
 APP="$OUT/Typefly Desk.app"
 mkdir -p $OUT
-flags=(-O)
-if [[ "${1:-}" == "--cloud-test" ]]; then flags=(-Onone -j 4); fi
+# 没人用到的代码不进程序
+flags=(-O -Xlinker -dead_strip)
+if [[ "${1:-}" == "--cloud-test" ]]; then flags=(-Onone -j 4 -D DEVTEST); elif [[ -n "${DEVTEST:-}" ]]; then flags+=(-D DEVTEST); fi
 swiftc "${flags[@]}" -swift-version 5 -target arm64-apple-macos26.4 -module-name TypeflyGuide \
   -framework AppKit -framework ScreenCaptureKit -framework Vision -framework Carbon -framework Speech -framework AVFoundation \
   Sources/*.swift -o $OUT/TypeflyGuide
+# 函数名表不放进正式版（小 3 MB）；带名字的那份留在 build/，看崩溃报告用
+if [[ -z "${DEVTEST:-}${1:#--install}" ]]; then cp $OUT/TypeflyGuide $OUT/TypeflyGuide.symbols; strip -x $OUT/TypeflyGuide; fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/zh-Hans.lproj"
 cp $OUT/TypeflyGuide "$APP/Contents/MacOS/"

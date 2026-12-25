@@ -1010,7 +1010,6 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
             return []
         }.joined(separator: " ")
     }
-    func pressSetupOpenForTest(_ i: Int) { onSetupOpen?(i) }
     var footnoteText: String { footnote.stringValue }
     /// 最下面一行放得下、版本号看得到（测试用）
     var footnoteFitsForTest: Bool {
@@ -1399,12 +1398,10 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         stopCountdown()
         cardActions[i].run()
     }
-
     @objc private func recipesTapped() { onRecipes?() }
     @objc private func watchTapped() { onWatch?() }
     @objc private func historyTapped() { onHistory?() }
-    func pressHistoryForTest() { historyTapped() }
-    var historyShownForTest: Bool { isVisible && !historyButton.isHidden }
+
     var watchShownForTest: Bool { isVisible && !watchButton.isHidden }
     /// 测试用：卡片上自己的按钮、点其中一个
     var cardTitlesForTest: [String] { cardButtons.map(\.title) }
@@ -2125,14 +2122,9 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         guard isVisible, !collapsed else { return nil }
         return convertToScreen(titleLabel.convert(titleLabel.bounds, to: nil))
     }
-    var footnoteOnScreen: NSRect? {
-        guard isVisible, !collapsed, !footnote.isHidden else { return nil }
-        return convertToScreen(footnote.convert(footnote.bounds, to: nil))
-    }
     var pillLeftEdgeOnScreen: NSRect? { notch.leftEdgeOnScreen }
     var notchAtBottom: Bool { notch.atBottom }
     var placedForTest: NSPoint? { PanelPrefs.panelTopLeft(on: currentScreen) }
-    var atBottomForTest: Bool { atBottom }
     var flushTopForTest: Bool { body.flushTop }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -2357,8 +2349,6 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         let editor = (field.currentEditor() as? NSTextView)?.registeredDraggedTypes ?? []
         return body.registeredDraggedTypes.contains(.fileURL) && field.currentEditor() != nil && !editor.contains(.fileURL)
     }
-    func removeFileChipForTest(_ i: Int) { filesRow.pressForTest(i) }
-    func attachForTest() { attachTapped() }
     var filesRowShownForTest: Bool { !filesRow.isHidden && filesRow.superview != nil }
     func dropForTest(_ urls: [URL]) { body.dropForTest(urls) }
     /// 测试用：拖进来，走面板自己的拖放方法（和从访达拖一样：拖动板上是文件的网址；text：拖的是一段字）。

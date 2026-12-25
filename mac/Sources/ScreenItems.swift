@@ -161,6 +161,27 @@ extension AX {
         return number(labelled(items.items))
     }
 
+    /// 网页把一句话拆成一个字一项（逐字上色、做动画用）：同一行里紧挨着的单个字拼回一项，读得懂，也不占地方。
+    /// 隔得开的（键盘上的键、格子里的数字）不拼
+    static func joined(_ items: [ScreenItem]) -> [ScreenItem] {
+        let one: (ScreenItem) -> Bool = { $0.kind == "text" && $0.web && $0.name.count <= 2 && $0.state.isEmpty }
+        var ones = items.filter(one)
+        ones.sort { a, b in abs(a.frame.minY - b.frame.minY) > 2 ? a.frame.minY < b.frame.minY
+            : a.frame.minX != b.frame.minX ? a.frame.minX < b.frame.minX : a.frame.width < b.frame.width }
+        var out: [ScreenItem] = [], end = CGRect.null
+        for it in ones {
+            let gap = it.frame.minX - end.maxX, tall = it.frame.height
+            if var last = out.last, abs(it.frame.minY - end.minY) <= 2, abs(tall - end.height) <= 2, gap >= -2, gap <= tall * 0.45 {
+                // 中间空出一截就是空格；中文、日文的字本来就挨着
+                last.name += (gap > tall * 0.12 ? " " : "") + it.name
+                last.frame = last.frame.union(it.frame)
+                out[out.count - 1] = last
+            } else { out.append(it) }
+            end = it.frame
+        }
+        return items.filter { !one($0) } + out.filter { $0.frame.width >= 2 }
+    }
+
     /// One bounded, non-deduplicated read for a precise Keynote action. If reading the
     /// document was incomplete, don't infer that an object is the only matching object.
     static func keynoteVisibleTargets(in task: TaskWindow) -> [ScreenItem]? {
@@ -235,6 +256,13 @@ extension AX {
                     out.append(ScreenItem(kind: "text", name: clean(v), frame: f, web: web, element: x, role: r))
                     if web { webItems += 1 }
                 }
+                // 连字（fi、fl）里后一个字的宽度是 0，报的高低也不准：放在刚读到的前一个字后面，拼回那个词里（见 joined）
+                else if web, let f, f.width < 2, let last = out.last, last.kind == "text", last.name.count <= 2, abs(last.frame.maxX - f.minX) <= 1.5,
+                        let v = string(x, kAXValueAttribute), !clean(v).isEmpty, clean(v).count <= 2 {
+                    out.append(ScreenItem(kind: "text", name: clean(v),
+                                          frame: CGRect(x: f.minX, y: last.frame.minY, width: 0, height: last.frame.height),
+                                          web: web, element: x, role: r))
+                }
                 continue
             }
             if !inner.isEmpty {
@@ -242,7 +270,7 @@ extension AX {
                 else { clippedDepth = true }
             }
         }
-        return (keepDuplicates ? out : dedup(out), webAreas > 0 && webItems == 0, clippedDepth || seen < queue.count)
+        return (keepDuplicates ? out : joined(dedup(out)), webAreas > 0 && webItems == 0, clippedDepth || seen < queue.count)
     }
 
     /// 同一个东西读出两遍（格子和它里面的字、按钮和它的字）：留下能点的那个
@@ -340,7 +368,8 @@ extension AX {
         // 右上角的图标、弹出来的开关：名字里带着状态（「Wi-Fi，3 格」），会变，位置对就行
         if it.isControl && !it.name.isEmpty && !it.isInput && it.kind != barKind {
             let now = plain(itemName(e, kind: it.kind))
-            if !now.isEmpty && now != plain(it.name) { return false }
+            // 字藏起来了（名字空了，或者只剩一个点）：还是它。换成别的字的不算（「取消」变成「删除」）
+            if !now.allSatisfy({ ".·•…".contains($0) }) && now != plain(it.name) { return false }
         }
         return true
     }

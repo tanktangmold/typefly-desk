@@ -189,7 +189,7 @@ extension AX {
         }
         // 系统的打开、存储面板只在它的窗口在最前面时收键（0.9.15 实测：在后面时 ⌘⇧G、/、回车、Esc 送给谁都不收）
         if !front && FilePanel.focusInPanel(task.pid) { return FilePanel.behind }
-        if let e = target, bool(e, kAXFocusedAttribute) != true, settable(e, kAXFocusedAttribute) {
+        if let e = target, bool(e, kAXFocusedAttribute) != true || strayed(e), settable(e, kAXFocusedAttribute) {
             AXUIElementSetMessagingTimeout(e, 1.0)
             _ = AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             usleep(150_000)
@@ -223,14 +223,15 @@ extension AX {
             postKey(CGKeyCode(kVK_ANSI_A), flags: .maskCommand, to: pid)
             usleep(60_000)
         }
-        typeString(typed, to: pid)
+        // 日期框一格满了自己跳下一格，要慢一点
+        typeString(typed, to: pid, gap: isDate ? 25_000 : 6_000)
     }
 
     private static let digitKeys: [Character: Int] = ["0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4,
                                                       "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9]
 
     /// 打字：每个字一次按下、松开，带着这个字（数字用数字键，别的字用字本身）
-    static func typeString(_ s: String, to app: pid_t) {
+    static func typeString(_ s: String, to app: pid_t, gap: UInt32 = 6_000) {
         let pid = FilePanel.keyTarget(app)      // 焦点在系统的打开、存储面板里：打给替它画面板的服务
         for ch in s {
             let utf16 = Array(String(ch).utf16)
@@ -240,7 +241,7 @@ extension AX {
                 e.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
                 e.setIntegerValueField(.eventSourceUserData, value: AutoClick.marker)
                 e.postToPid(pid)
-                usleep(25_000)
+                usleep(gap)
             }
         }
     }

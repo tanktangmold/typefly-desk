@@ -31,17 +31,6 @@ enum AutoClick {
 
     static func cg(_ p: NSPoint) -> CGPoint { AX.cg(p) }
 
-    /// 别的 App 开着的弹出菜单在哪（AppKit 全局坐标）；没开着是 nil。只看窗口的层级和位置，不要录屏权限
-    static func openMenuFrame() -> NSRect? {
-        let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        for w in list where (w[kCGWindowLayer as String] as? Int) == level && (w[kCGWindowOwnerPID as String] as? Int32) != getpid() {
-            guard let f = WindowList.frame(of: w), f.width > 20, f.height > 20 else { continue }
-            return f
-        }
-        return nil
-    }
-
     /// 你最后一次碰键盘、鼠标、触控板是什么时候（向导送给别的 App 的事件不算：它们不经过这里）
     /// 你最后一次点鼠标、按键是什么时候（真的手按的，不算向导送给 App 的）。只挪鼠标不算：
     /// 向导点出来的新窗口，你只是动了动鼠标，照样跟过去；你点了、按了，才算你自己换了窗口。和 Windows 版一样

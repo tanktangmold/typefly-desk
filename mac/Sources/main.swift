@@ -4,26 +4,10 @@ import AVFoundation
 // 打开权限时用：系统设置里刚打开「屏幕录制」，正在跑的向导自己还看不出来（要重开才算）。
 // 向导另开一个自己（带 --check-screen）问一下系统：开了就退出 0，没开退出 1。什么窗口都不开
 // 给别的 AI 用：stdio 转给正在跑的 Typefly Desk（Claude Desktop、Claude Code、Gemini CLI 配这个命令）
-// 开发用：--lang-test —— 回答、朗读跟着你说话的语言（UserLanguage）
-if CommandLine.arguments.contains("--lang-test") {
-    exit(MainActor.assumeIsolated { UserLanguageTest.run() } ? 0 : 1)
-}
-
 if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--mcp" { MCPBridge.run() }
 if CommandLine.arguments.contains("--mcp-selftest") {
     Task { @MainActor in exit(await MCPSelfTest.run() ? 0 : 1) }
     RunLoop.main.run()
-}
-
-// 开发用：TypeflyGuide --mcp-serve —— 只开一个 MCP 接口（随机端口、随机令牌，印在第一行），不碰正在跑的小飞，也不写 mcp.json
-if CommandLine.arguments.contains("--mcp-serve") {
-    setvbuf(stdout, nil, _IOLBF, 0)
-    NSApplication.shared.setActivationPolicy(.accessory)
-    MainActor.assumeIsolated {
-        MCPServer.shared.start(test: true)
-        print("\(MCPServer.shared.url) \(MCPServer.shared.token)")
-    }
-    NSApplication.shared.run()
 }
 
 if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--check-screen" {
@@ -36,6 +20,24 @@ if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--check-scre
 
 // 输入法提前退出时，往它的 stdin 写请求不能把向导带崩
 signal(SIGPIPE, SIG_IGN)
+// 开发用的命令（自测、摆样子）只编进测试版（build.sh 加 DEVTEST=1）；正式版不认这些，也不会当成正常打开
+#if DEVTEST
+// 开发用：TypeflyGuide --mcp-serve —— 只开一个 MCP 接口（随机端口、随机令牌，印在第一行），不碰正在跑的小飞，也不写 mcp.json
+if CommandLine.arguments.contains("--mcp-serve") {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    NSApplication.shared.setActivationPolicy(.accessory)
+    MainActor.assumeIsolated {
+        MCPServer.shared.start(test: true)
+        print("\(MCPServer.shared.url) \(MCPServer.shared.token)")
+    }
+    NSApplication.shared.run()
+}
+
+// 开发用：--lang-test —— 回答、朗读跟着你说话的语言（UserLanguage）
+if CommandLine.arguments.contains("--lang-test") {
+    exit(MainActor.assumeIsolated { UserLanguageTest.run() } ? 0 : 1)
+}
+
 // 开发用的命令一行一行地打印（被中途停掉时也看得到打到哪里了）
 setvbuf(stdout, nil, _IOLBF, 0)
 // 开发用的命令都不开麦克风：「提问框一打开就在听」只给真用的时候（输入法在后台打开向导时带 --background）
@@ -1103,6 +1105,12 @@ if let i = CommandLine.arguments.firstIndex(of: "--panel-demo") {
     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) }
     NSApplication.shared.run()
 }
+#else
+if let x = CommandLine.arguments.dropFirst().first(where: { $0.hasPrefix("--") && $0 != "--background" }) {
+    print("unknown option \(x)")
+    exit(2)
+}
+#endif
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {

@@ -99,7 +99,6 @@ struct RecipeParam: Equatable {
 enum RecipeRules {
     static let all = ["fixed", "ask", "today", "yesterday", "this_month", "last_month", "this_month_start", "last_month_start", "last_month_end",
                       "last_week_start", "last_week_end", "this_year", "last_year"]
-    static let dateRules = Set(all.dropFirst(2))
 
     /// 一周从星期一算（上周一到上周日），和 Windows 版一样
     private static var calendar: Calendar {

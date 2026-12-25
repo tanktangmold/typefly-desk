@@ -475,6 +475,4 @@ final class Talk {
         }
     }
 
-    /// 不要这一句了（你开始打字）
-    func dropWords() { if on, !raw.isEmpty, !cutting { finish(drop: true) } }
 }

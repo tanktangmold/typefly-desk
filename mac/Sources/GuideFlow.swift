@@ -25,8 +25,6 @@ import os
 let guideLog = Logger(subsystem: "com.tank.Typefly.Guide", category: "flow")
 
 let guidePurple = NSColor(srgbRed: 0.42, green: 0.31, blue: 0.95, alpha: 1)
-/// 黑底（刘海）上用的浅一点的紫
-let guideLightPurple = NSColor(srgbRed: 150 / 255, green: 130 / 255, blue: 1, alpha: 1)
 
 final class ScreenGuide: NSObject {
     static let shared = ScreenGuide()
@@ -191,6 +189,8 @@ final class ScreenGuide: NSObject {
     private var finishBasis = ""
     /// 向导上一次动手的地方（核对时 AI 又指着它：不再点第二次）
     private var lastActedFrame: NSRect?
+    /// 上一下动的是网页里的哪一个：接着按的键要进网页，不进地址栏
+    private var lastInPage: AXUIElement?
     /// 上一下碰的那个东西，在窗口里的位置
     private var touchedBox: CGRect?
     /// 上一次「只有它自己变了样」的地方
@@ -5956,7 +5956,7 @@ final class ScreenGuide: NSObject {
     /// except：碰的那个控件自己（按下去的样子）不算变
     @MainActor static func calm(_ e: LiveEye, _ w: TaskWindow, _ most: Double, except: CGRect?, windows: Set<CGWindowID>, goOn: () -> Bool = { true }) async {
         let t0 = CACurrentMediaTime()
-        var limit = most, turn = 0, askedAt = 0.0, loading = false
+        var limit = most, turn = 0, askedAt = 0.0, clockAt = -1.0, loading = false
         func t() -> Double { CACurrentMediaTime() - t0 }
         while !Task.isCancelled, goOn() {
             try? await Task.sleep(nanoseconds: 35_000_000)
@@ -5972,6 +5972,8 @@ final class ScreenGuide: NSObject {
                 loading = await AX.run { AX.pageLoading(w) }
             }
             if loading { limit = max(limit, 5) }
+            // 在动的是秒表、倒计时：不是加载，不等它
+            if e.loading, t() - clockAt > 0.3 { clockAt = t(); await e.knowClock() }
             // 动手以后才开始转圈的：等它转完
             if t() >= limit, e.loading { limit = max(limit, min(5, t() + 0.3)) }
             if t() >= limit { return }
@@ -5993,6 +5995,7 @@ final class ScreenGuide: NSObject {
         verifyingDone = false
         verifiedDone = false
         lastActedFrame = nil
+        lastInPage = nil
         touchedBox = nil
         spotBefore = nil
         movedStep = nil
@@ -6046,6 +6049,7 @@ final class ScreenGuide: NSObject {
         actedSinceLook = true
         expectNote = step.expect
         lastActedFrame = step.target
+        if let i = step.item { lastInPage = i.web ? i.element : nil }
         touched(step.target)
     }
 
@@ -6172,7 +6176,11 @@ final class ScreenGuide: NSObject {
                 // 试验（--ext）：网页里叫扩展按（不动键盘、窗口在后面也行）；浏览器自己那一条（地址栏）照旧
                 how = await Web.press(step.item?.webRef, tab: tab, pid: window.pid, name) ? "pressed" : "web: not pressed"
             } else {
-                how = await AX.run { AX.press(key: key, on: element, in: window, front: inFront) }
+                let page = element == nil ? self.lastInPage : nil
+                how = await AX.run {
+                    if let page { AX.intoPage(page) }
+                    return AX.press(key: key, on: element, in: window, front: inFront)
+                }
             }
             self.doing = false
             guideLog.notice("key: \(how, privacy: .public)")
@@ -6333,8 +6341,6 @@ final class ScreenGuide: NSObject {
     /// 测试用：开测试窗口的时候也拿出停下的任务；任务停下来、卡片摆出来了
     static var offerSavedForTest = false
     static var onStoppedForTest: (() -> Void)?
-    var testTotalSteps: Int { totalSteps }
-    var testRecord: TaskRecord? { record }
 
     /// 交接：AI 看一眼（截图、做过的步骤），在往前走就接着做（交接说明代替前面的步骤，后面每一步发的字少），真卡住了才停
     private func checkpoint(_ why: String) {
@@ -7271,15 +7277,12 @@ final class ScreenGuide: NSObject {
         later(0.3) { [weak self] in self?.lookAgain() }
     }
 
-    /// 测试用：现在的改动清单
-    var changesForTest: String { changesText() ?? "" }
     /// 测试用：记下几处改动（不点、不看屏幕），再当成下一眼读到 items，返回改动清单
     func changeListForTest(_ records: [(GuideStep, String, Bool)], then items: [ScreenItem]) -> String {
         for (step, intended, typed) in records { recordChange(step, intended: intended, typed: typed) }
         readBackChanges(items)
         return changesText() ?? ""
     }
-    var testConfirming: Bool { confirmingPlan }
 
     /// AI 指的是控件单子里的哪一项（填字时是真的填进去的那个框）
     private func changeItem(_ step: GuideStep, box: AXUIElement?) -> ScreenItem? {
@@ -9583,6 +9586,7 @@ extension ScreenGuide {
         }
     }
 
+#if DEVTEST
     /// 三种做法走一遍：不截屏（白图）、不问 AI（写好的回答）、不真的点（当成做好了）、不开麦克风（假装听到）、提问框不抢前台。
     /// wid：自己开的小测试窗口，只拿来当「任务窗口」
     static func modeTest(window wid: CGWindowID, shots: Bool, done: @escaping (Bool) -> Void) {
@@ -13665,6 +13669,7 @@ extension ScreenGuide {
             done(failures == 0)
         }
     }
+#endif
 }
 
 // MARK: - 双击 Control 的真实测试（0.9.12）

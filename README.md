@@ -1,6 +1,6 @@
 # Typefly Desk
 
-**An open-source alternative to Skydive.** More accurate than Freefall in our test: with the same AI model, 7 of 9 desktop tasks done vs 4 of 9 ([benchmark](BENCHMARK.md)).
+**An open-source alternative to Skydive.** More accurate than Freefall in our test: with the same AI model, 7 of 9 desktop tasks done vs 4 of 9 ([benchmark](BENCHMARK.md)). **57 ms** average on the Human Benchmark reaction test ([results](#57-ms-reaction-time-on-your-own-mac)).
 
 **Website: https://tanktangmold.github.io/typefly-desk/**
 
@@ -16,6 +16,41 @@
 > It opens Control Center at the top right of your screen, moves the slider, and tells you the new level.
 
 Typefly Desk is an open-source helper for macOS and Windows. You talk to it, it looks at your screen, finds the right button, and clicks, types and scrolls for you. On the Mac you can keep using other windows while it works.
+
+<!-- human-benchmark -->
+## 57 ms reaction time, on your own Mac
+
+OpenAI's Skydive put real-time computer use in the news. Typefly Desk has an open-source take on the reflex part. An AI writes a rule once, such as "click as soon as it turns green". Your Mac then watches the window 60 times a second and clicks by itself. While a rule runs, no picture leaves the Mac and no tokens are spent.
+
+We tried it on [Human Benchmark](https://humanbenchmark.com), the site people use to compare reaction time and memory:
+
+![Typefly Desk results on eight Human Benchmark tests](docs/human-benchmark.png)
+
+| Test | Typefly Desk (Mac 0.19.25) |
+|---|---|
+| Reaction Time | **57 ms** average of 5 (the site's median for people is 273 ms) |
+| Aim Trainer | **119 ms** per target, 30 targets |
+| Typing | **817 WPM**, 498 characters |
+| Chimp Test | **41 points**: every round from 4 to 40 numbers, no mistakes |
+| Sequence Memory | **14 levels, no mistakes** |
+| Visual Memory | **17 levels, all 3 lives left** |
+| Verbal Memory | **144 words, all 3 lives left** |
+| Number Memory | **22 digits, no mistakes** |
+
+Every look and every click went through Typefly Desk's own MCP server, so an AI app you connect gets the same tools. These scores show how fast it sees and clicks, not how clever the AI model is: we wrote the rules beforehand. [Method and full details](BENCHMARK.md#human-benchmark).
+
+How it compares with Skydive (December 2026):
+
+| | Typefly Desk | OpenAI Skydive |
+|---|---|---|
+| Price | Free, open source (MIT); you bring your own AI account | [ChatGPT Pro or Business Premium](https://www.macstories.net/news/openais-skydive-redefines-computer-use-again/) |
+| Computer | Mac and Windows (`react` rules: Mac only for now) | [Mac; Windows "coming soon"](https://www.macstories.net/news/openais-skydive-redefines-computer-use-again/) |
+| AI model | Yours: ChatGPT plan, Claude, any OpenAI-compatible service, or any AI app over MCP | [GPT-6.1 Terra](https://www.macstories.net/news/openais-skydive-redefines-computer-use-again/) |
+| What the AI receives | A text list of the window's controls, and a picture of that window when it needs one | [Live video and audio](https://www.macstories.net/news/openais-skydive-redefines-computer-use-again/) |
+| Better at | Fixed rules at reflex speed, private and free to run | Deciding what to do in new situations in real time |
+
+Typefly Desk is an independent project and is not affiliated with OpenAI, Freefall or Human Benchmark. The new rules need Mac 0.19.25: build it from source until the next release.
+<!-- /human-benchmark -->
 
 ## What it solves
 
@@ -51,7 +86,7 @@ From [Releases](https://github.com/tanktangmold/typefly-desk/releases/latest):
 
 ## Give other AI hands (MCP)
 
-Screenshot-based "computer use" sends picture after picture and guesses pixel coordinates. Typefly Desk is also an MCP server: a desktop AI calls `read_window` and gets a numbered text list of the window's buttons, fields and switches (about 0.05–0.6 s per window), then acts by number with `click`, `set_text`, `choose`, `toggle`, `press_key`, `type_text`, `scroll`, `open` or `menu`. It works with the window in the background and returns the new list after each action. `screenshot` is there for canvases and games. For things that move too fast for screenshots (games, reaction and tracking tests), `react` takes a rule, such as "press the arrow key for the side the ring's gap faces" or "click things of this color as soon as they appear", and the Mac watches the window about 60 times a second and reacts by itself (Mac 0.19.23 and later). Since Mac 0.19.24 this on-device watching is part of everyday work too: after every action it sees what changed and when the window is still, follows a control that moved while the AI was thinking, and passes on messages that were only shown for a moment. `react` also takes several `rules` at once ("press Next until it says Done", "press Skip as soon as it shows", "press the button that looks the same"), and `wait` returns as soon as a text shows or the window has changed. The pictures used for watching stay on the Mac and cost no tokens. A web page that is completely covered by other windows cannot be watched; leave a corner visible.
+Screenshot-based "computer use" sends picture after picture and guesses pixel coordinates. Typefly Desk is also an MCP server: a desktop AI calls `read_window` and gets a numbered text list of the window's buttons, fields and switches (about 0.05–0.6 s per window), then acts by number with `click`, `set_text`, `choose`, `toggle`, `press_key`, `type_text`, `scroll`, `open` or `menu`. It works with the window in the background and returns the new list after each action. `screenshot` is there for canvases and games. For things that move too fast for screenshots (games, reaction and tracking tests), `react` takes a rule, such as "press the arrow key for the side the ring's gap faces" or "click things of this color as soon as they appear", and the Mac watches the window about 60 times a second and reacts by itself (Mac 0.19.23 and later). Since Mac 0.19.24 this on-device watching is part of everyday work too: after every action it sees what changed and when the window is still, follows a control that moved while the AI was thinking, and passes on messages that were only shown for a moment. `react` also takes several `rules` at once ("press Next until it says Done", "press Skip as soon as it shows", "press the button that looks the same"), and `wait` returns as soon as a text shows or the window has changed. New in Mac 0.19.25: the rule `lights` → `repeat` remembers which parts of the window lit up, and in what order, and clicks them back; `click` also takes a point with `at: [x, y]` for canvases; and a control keeps its number for as long as it is on the screen. The pictures used for watching stay on the Mac and cost no tokens. A web page that is completely covered by other windows cannot be watched; leave a corner visible.
 
 Turn it on in **Settings › Connect other AI**, then:
 
@@ -80,7 +115,8 @@ The `--mcp` command only relays to the running Typefly Desk, so macOS permission
 
 | | macOS | Windows |
 |---|---|---|
-| Version | 0.18.0 | 0.10.0 |
+| Latest download | 0.19.21 | 0.10.0 (0.11.0 RC1 as an unsigned preview) |
+| This source | 0.19.25 | 0.10.0 |
 | Lets Claude / ChatGPT / Gemini work the computer (MCP) | ✓ | ✓ |
 | Long tasks: read first, checklist, item by item, resume | ✓ | ✓ |
 | Ask by voice (on-device recognition) | ✓ | ✓ |

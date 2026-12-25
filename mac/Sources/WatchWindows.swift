@@ -458,11 +458,4 @@ final class WatchReview: NSWindowController, NSWindowDelegate, NSTableViewDataSo
     func selectForTest(_ row: Int) { table.selectRowIndexes([row], byExtendingSelection: false) }
     func deleteForTest() { deleteSelected() }
     var saveButtonForTest: NSButton { saveButton }
-    var discardButtonForTest: NSButton { discardButton }
-    var deleteButtonForTest: NSButton { deleteButton }
-    /// 某一行在屏幕上的位置（真的点它用）
-    func rowRectForTest(_ row: Int) -> NSRect? {
-        guard row < actions.count, let w = window else { return nil }
-        return w.convertToScreen(table.convert(table.rect(ofRow: row), to: nil))
-    }
 }

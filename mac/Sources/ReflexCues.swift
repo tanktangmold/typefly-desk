@@ -15,6 +15,7 @@ struct ReflexCue: Equatable {
         case change                 // 这一块变了
         case same                   // 这一块里的东西和哪个按钮长得一样
         case keep(UInt32, UInt32)   // 让第一种颜色的东西一直留在第二种颜色的那一块上
+        case lights                 // 几块依次亮起来、又暗下去（见 LightLog）
     }
     enum Act: Equatable {
         case it                     // 点它自己
@@ -22,6 +23,7 @@ struct ReflexCue: Equatable {
         case points([CGPoint])      // 点这个位置（截图上的点）
         case key(String)            // 按一下
         case hold([String])         // 按住、松开：往左、往右（或者往上、往下）
+        case again                  // 亮过的那几块，按同样的顺序再点一遍
     }
     var when: When, act: Act
     /// 只看这一块（截图上的点）；没有就看整个窗口
@@ -41,6 +43,7 @@ struct ReflexCue: Equatable {
         else if parts.count == 4, parts[0] == "keep", parts[2] == "on", let a = hex(parts[1]), let b = hex(parts[3]) { when = .keep(a, b) }
         else if w.lowercased() == "change" { when = .change }
         else if w.lowercased() == "same" { when = .same }
+        else if w.lowercased() == "lights" { when = .lights }
         else {
             if w.count > 2, w.hasPrefix("/"), w.hasSuffix("/") { guard (try? NSRegularExpression(pattern: String(w.dropFirst().dropLast()))) != nil else { return nil } }
             // 要点的字是付款、删除、发送、密码这类：这条不要
@@ -64,12 +67,13 @@ struct ReflexCue: Equatable {
             act = .points(p)
         case "press" where v.count == 2 && ReflexRule.keyOK(v[1]): act = .key(v[1])
         case "hold" where v.count == 3 && v.dropFirst().allSatisfy(ReflexRule.keyOK): act = .hold(Array(v.dropFirst()))
+        case "repeat" where v.count == 1: act = .again
         default: return nil
         }
         // 配得上的才要
         switch (when, act) {
-        case (.keep, .hold): break
-        case (.keep, _), (_, .hold): return nil
+        case (.keep, .hold), (.lights, .again): break
+        case (.keep, _), (_, .hold), (.lights, _), (_, .again): return nil
         case (.same, .items(let n)): guard n.count > 1, area != nil else { return nil }
         case (.same, .points(let p)): guard p.count > 1, area != nil else { return nil }
         case (.same, _): return nil
@@ -90,6 +94,7 @@ struct ReflexCue: Equatable {
         case .change: o["when"] = "change"
         case .same: o["when"] = "same"
         case .keep(let a, let b): o["when"] = "keep \(h(a)) on \(h(b))"
+        case .lights: o["when"] = "lights"
         }
         switch act {
         case .it: o["do"] = "click it"
@@ -97,6 +102,7 @@ struct ReflexCue: Equatable {
         case .points(let p): o["do"] = "at " + p.map { "\(Int($0.x))x\(Int($0.y))" }.joined(separator: ",")
         case .key(let k): o["do"] = "press " + k
         case .hold(let k): o["do"] = "hold " + k.joined(separator: ",")
+        case .again: o["do"] = "repeat"
         }
         if let a = area { o["area"] = [Int(a.minX), Int(a.minY), Int(a.width), Int(a.height)] }
         return o
@@ -270,8 +276,10 @@ struct CueMind {
         var acted = 0, sightings = 0
         var pick = 0, last: ReflexShape?
         var held = -1, missing = 0.0
+        /// 「亮过的再点一遍」：记着哪几块亮过；正在点的时候不看
+        var lights: LightLog?, repeating = false
     }
-    enum Out: Equatable { case click(Int, CGPoint), key(Int), hold(Int, Int) }
+    enum Out: Equatable { case click(Int, CGPoint), key(Int), hold(Int, Int), again(Int, [CGRect]) }
     var live: [Live]
     /// 一开始就在画面上的（没说看哪一块的规则，不理这些）
     private var before: [Int: [CGRect]] = [:]
@@ -283,6 +291,7 @@ struct CueMind {
     init(_ l: [Live]) {
         live = l
         for i in live.indices { if case .color = live[i].cue.when, live[i].cue.act == .it { live[i].touch = ReflexTouch() } }
+        for i in live.indices where live[i].cue.when == .lights { live[i].lights = LightLog(area: live[i].area) }
     }
 
     /// 现在画面上的都是界面
@@ -349,10 +358,14 @@ struct CueMind {
             live[b.i].atAct = sample(base, width, height, stride)
             out.append(.click(b.i, b.pick.at))
         }
+        for i in live.indices where live[i].lights != nil && !live[i].repeating {
+            live[i].lights?.see(base, width: width, height: height, stride: stride, at: t)
+            if let o = again(i, at: t, free: free) { free = false; out.append(o) }
+        }
         for i in live.indices where live[i].touch == nil {
             var hit: CGRect?, pick = 0
             switch live[i].cue.when {
-            case .text: continue
+            case .text, .lights: continue
             case .keep:
                 if let h = steer(i, base, width, height, stride, t) { out.append(.hold(i, h)) }
                 continue
@@ -395,7 +408,7 @@ struct CueMind {
             if let a = live[i].actedAt { guard t - a > 1.2, live[i].tries < 2, Self.same(live[i].atAct, sample(base, width, height, stride)) else { continue } }
             switch live[i].cue.act {
             case .key: out.append(.key(i))
-            case .hold: continue
+            case .hold, .again: continue
             case .it: guard free else { continue }; free = false; out.append(.click(i, CGPoint(x: hit.midX, y: hit.midY)))
             case .items, .points:
                 guard free, live[i].targets.indices.contains(pick) else { continue }
@@ -406,6 +419,35 @@ struct CueMind {
             live[i].atAct = sample(base, width, height, stride)
         }
         return out
+    }
+
+    /// 亮完了没有：亮完了就交出要再点一遍的几个位置
+    private mutating func again(_ i: Int, at t: Double, free: Bool) -> Out? {
+        guard let log = live[i].lights, !live[i].repeating else { return nil }
+        if log.stirs != live[i].frames { live[i].frames = log.stirs; lastSeen = t }
+        guard free, log.over(at: t) else { return nil }
+        let all = log.lights
+        live[i].sightings += all.count
+        guideLog.info("cues: rule \(i + 1) lights \(all.map { String(format: "%d@%.0f,%.0f+%.2f", $0.turn, $0.box.midX, $0.box.midY, $0.t - all[0].t) }.joined(separator: " "), privacy: .public)")
+        live[i].acted += 1
+        live[i].repeating = true
+        lastSeen = t
+        return .again(i, all.map(\.box))
+    }
+    /// 画面不动的时候不来新的一帧：隔一会儿自己看一眼亮完了没有
+    mutating func pulse(at t: Double, free: Bool) -> Out? {
+        for i in live.indices where live[i].lights != nil && !live[i].repeating {
+            live[i].lights?.tick(t)
+            if let o = again(i, at: t, free: free) { return o }
+        }
+        return nil
+    }
+    /// 点完一遍：从现在的样子重新记
+    mutating func repeated(_ i: Int, own: [(box: CGRect, t: Double)], at t: Double) {
+        live[i].lights = LightLog(area: live[i].area, own: own)
+        live[i].frames = 0
+        live[i].repeating = false
+        lastSeen = t
     }
 
     private func sample(_ base: UnsafeRawPointer, _ width: Int, _ height: Int, _ stride: Int) -> [UInt32] { Self.sample(base, width, height, stride, page) }
@@ -527,13 +569,28 @@ final class CueHands: @unchecked Sendable {
             let was = mind.live.map(\.held)
             let o = mind.look(base, width: w, height: h, stride: stride, at: t, free: !clicking)
             for a in o {
-                if case .click = a { clicking = true }
+                switch a { case .click, .again: clicking = true; default: break }
                 if case .hold(let i, let k) = a { hold(i, k, was: was[i]) }
             }
             return o
         }
+        go(out)
+    }
+
+    /// 画面不动的时候也要看看亮完了没有
+    func pulse() {
+        let o = lock.withLock { () -> CueMind.Out? in
+            guard armed, let o = mind.pulse(at: CACurrentMediaTime(), free: !clicking) else { return nil }
+            clicking = true
+            return o
+        }
+        if let o { go([o]) }
+    }
+
+    private func go(_ out: [CueMind.Out]) {
         for a in out {
             switch a {
+            case .again(let i, let p): Task { await self.again(i, p) }
             case .key(let i): if let c = codes[i]?.first { hands.async { [window] in AX.postKey(c, to: window.pid) } }
             case .click(let i, let p): Task { await self.click(i, p) }
             case .hold: break
@@ -557,6 +614,17 @@ final class CueHands: @unchecked Sendable {
         let ok = await Self.press(p, in: window, bare: bare)
         guideLog.info("cues: rule \(i + 1) click \(ok) at \(Int(p.x)),\(Int(p.y)) in \(Int((CACurrentMediaTime() - t0) * 1000)) ms")
         if !ok { lock.withLock { refused += 1; mind.undo(i, at: CACurrentMediaTime()) } }
+    }
+
+    /// 亮过的几块，按顺序再点一遍
+    private func again(_ i: Int, _ all: [CGRect]) async {
+        var n = 0, own: [(box: CGRect, t: Double)] = []
+        for b in all where lock.withLock({ armed }) {
+            if await Self.press(CGPoint(x: b.midX, y: b.midY), in: window) { n += 1; own.append((b, CACurrentMediaTime())) } else { lock.withLock { refused += 1 } }
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+        guideLog.info("cues: rule \(i + 1) repeated \(n) of \(all.count) lights")
+        lock.withLock { clicking = false; mind.repeated(i, own: own, at: CACurrentMediaTime()) }
     }
 
     /// 点窗口里的一个位置：付款、删除、发送这类，和密码框不点
@@ -656,6 +724,7 @@ extension AX {
             if read.needed {
                 if let stop = await read.turn(eye, w, areas: live.map(\.area), hands) { why = stop; break }
             }
+            hands.pulse()
             let n = hands.now
             if n.acted.reduce(0, +) > 0, let last = n.lastSeen, CACurrentMediaTime() - last > 6 { why = "nothing to react to for 6 seconds"; break }
             if now - checked > 0.5 {
@@ -756,6 +825,7 @@ extension AX {
                     continue
                 }
                 let calm = eye.lastEvent.map { now - $0 > 0.15 } ?? true
+                if eye.loading { await eye.knowClock() }
                 guard now - d.time > 0.35, far ? held : calm && !eye.loading else { again = true; continue }
             }
             if hands.now.acted[i] >= Self.most { return "that is enough clicks" }
@@ -769,7 +839,7 @@ extension AX {
                 let ok = await CueHands.press(hands.target(i), in: w)
                 hands.note(i, sighting: true, acted: ok)
             case .key: hands.tap(i); hands.note(i, sighting: true, acted: true)
-            case .hold: break
+            case .hold, .again: break
             }
         }
         return nil

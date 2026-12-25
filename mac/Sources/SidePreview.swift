@@ -91,7 +91,6 @@ final class SidePreview {
     var panelForTest: PreviewPanel? { panel }
     func hoverForTest(_ inside: Bool) { hovered(inside) }
     func clickHandleForTest() { handleClicked() }
-    func tickForTest() { tick() }
 
     private func exists(_ id: CGWindowID) -> Bool { Self.existsForTest?(id) ?? WindowList.exists(id) }
     private func front() -> TaskWindow? { Self.frontForTest?() ?? WindowList.front() }

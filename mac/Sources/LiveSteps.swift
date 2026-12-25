@@ -47,9 +47,9 @@ enum LiveSteps {
     close something as soon as it can be, press the button that matches, answer by a color, a word or a number), also in everyday work. One line replaces many screens: \
     rules = up to 8 of {"when":…,"do":…,"area":[left,top,width,height]}, all watched at the same time; until = a word that ends it; id = a start button (optional); text = the most seconds.
     when: "#rrggbb" (something of that color shows), a word or button text, "/regex/" on the text there, "change" (the area changes), \
-    "same" (what shows in the area looks like one of the items in do), "keep #marker on #zone" (steer a marker so it stays on a moving zone).
+    "same" (what shows in the area looks like one of the items in do), "keep #marker on #zone" (steer a marker so it stays on a moving zone), "lights" (parts light up in some order and go out again).
     do: "click it", "click ID" (an item's id; for "same" list all: "click 12,13,14"), "at 320x540" (screenshot pixels, for things without an id), "press KEY" (arrows, letters, digits, Space), \
-    "hold Left,Right" (only for keep). area = screenshot pixels: where to look; give it for change and same, and whenever the thing may be showing already or the same color is elsewhere. \
+    "hold Left,Right" (only for keep), "repeat" (only for lights: clicks the parts that lit up, in the same order, every round). area = screenshot pixels: where to look; give it for change and same, and whenever the thing may be showing already or the same color is elsewhere. \
     First get to the screen where it runs, so that you see the buttons and the place; then write the rules, never one click at a time.
     {"kind":"watch","rules":[{"when":"下一步","do":"click it"}],"until":"完成","text":60,"say":"一直点下一步，直到完成"}
     {"kind":"watch","rules":[{"when":"same","area":[300,200,120,120],"do":"click 12,13,14,15"},{"when":"/[02468]$/","area":[400,90,80,60],"do":"press Space"}],"text":90,"say":"看到哪个点哪个"}
@@ -69,13 +69,6 @@ enum LiveSteps {
     {"kind":"type","id":14,"field":"库存","text":"20","say":"把库存改成 20"}
     {"kind":"change","id":22,"say":"点「保存」","done":true}
     """
-
-    /// 语音对话：先复述一遍你的意思（接在要求后面）
-    static let repeatBack = "\n(The user is talking with you by voice. Your FIRST line must be {\"kind\":\"heard\",\"say\":\"…\"}: one short spoken sentence in the user's "
-        + "language that says back, in clean words, what you understood and will do now (\"OK\" was already said; drop their um's and slips; no quotes, no list). "
-        + "Then the actions as usual. Their words come from speech recognition: read past wrong characters that sound alike (吧 for 八, 是 for 十). "
-        + "If one word is unclear, take the reading that fits the screen best (where a number belongs, a wrong character is the digit that sounds like it: 期 齐 = 7, 吧 把 = 8, 就 = 9, 时 是 = 10 or 4, 散 = 3, 而 = 2; use it, do not skip it), do EVERY part they asked for without stopping, "
-        + "and in the last line's say mention how you read it. Never ask in the middle. Ask only when the sentence as a whole makes no sense and nothing can be done.)"
 
     /// 复述的那一行：要念的话
     static func heard(_ line: String) -> String? {
