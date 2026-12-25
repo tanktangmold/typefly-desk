@@ -426,7 +426,7 @@ final class PreviewHandle: NSPanel {
     override var canBecomeMain: Bool { false }
 
     func set(_ s: PreviewStatus) {
-        body.title.stringValue = String(localized: "向导在做：\(s.task)")
+        body.title.stringValue = String(localized: "小飞在做：\(s.task)")
         body.progress.stringValue = s.progress
         body.percent = s.percent
         body.pulsing = s.working
@@ -538,7 +538,7 @@ final class PreviewHandleView: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityLabel() -> String? { title.stringValue }
-    override func accessibilityHelp() -> String? { progress.stringValue + "。" + String(localized: "点一下看向导的窗口") }
+    override func accessibilityHelp() -> String? { progress.stringValue + "。" + String(localized: "点一下看小飞的窗口") }
     override func accessibilityPerformPress() -> Bool {
         onClick?()
         return true
@@ -562,7 +562,7 @@ final class PreviewPanel: NSPanel {
     private let head = NSTextField(labelWithString: "")
     private let progress = NSTextField(labelWithString: "")
     private let image = NSImageView()
-    private let placeholder = NSTextField(labelWithString: String(localized: "现在没有向导的窗口可看"))
+    private let placeholder = NSTextField(labelWithString: String(localized: "现在没有小飞的窗口可看"))
     private let badge = NSTextField(labelWithString: String(localized: "画面暂停"))
     private let note = NSTextField(labelWithString: "")
     private lazy var pullButton = PillButton(title: String(localized: "拉出来看"), style: .primary, target: self, action: #selector(pullTapped))
@@ -599,7 +599,7 @@ final class PreviewPanel: NSPanel {
         image.layer?.borderWidth = 1
         image.layer?.borderColor = GuideTheme.border.cgColor
         image.layer?.backgroundColor = GuideTheme.track.cgColor
-        image.setAccessibilityLabel(String(localized: "向导的窗口的小图"))
+        image.setAccessibilityLabel(String(localized: "小飞的窗口的小图"))
         placeholder.font = .systemFont(ofSize: 12)
         placeholder.textColor = GuideTheme.secondary
         placeholder.alignment = .center
@@ -629,7 +629,7 @@ final class PreviewPanel: NSPanel {
         backButton.frame = NSRect(x: 196, y: 294, width: 84, height: 28)
         pullButton.frame = NSRect(x: 288, y: 294, width: 96, height: 28)
         for v in [head, progress, image, placeholder, badge, note, backButton, pullButton] { body.addSubview(v) }
-        setAccessibilityLabel(String(localized: "向导的窗口"))
+        setAccessibilityLabel(String(localized: "小飞的窗口"))
         show(nil, look: .none)
     }
 
@@ -637,7 +637,7 @@ final class PreviewPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     func set(_ s: PreviewStatus) {
-        head.stringValue = String(localized: "向导在做：\(s.task)")
+        head.stringValue = String(localized: "小飞在做：\(s.task)")
         progress.stringValue = s.progress
         if s.window == nil { show(nil, look: .none) }
     }
@@ -655,11 +655,11 @@ final class PreviewPanel: NSPanel {
         badge.isHidden = look != .paused
         pullButton.isEnabled = look != .none && look != .front
         switch look {
-        case .none: note.stringValue = String(localized: "向导开了网页就能在这里看到")
-        case .front: note.stringValue = String(localized: "向导的窗口在最前面：点「收回去」放回你的窗口后面")
-        case .behind: note.stringValue = String(localized: "向导的窗口在你的窗口后面，没挪过")
-        case .live: note.stringValue = String(localized: "实时画面：向导的窗口在你的窗口后面，没挪过")
-        case .paused: note.stringValue = String(localized: "被挡着：画面不更新，下面的内容要露出来才加载；向导照样在做")
+        case .none: note.stringValue = String(localized: "小飞开了网页就能在这里看到")
+        case .front: note.stringValue = String(localized: "小飞的窗口在最前面：点「收回去」放回你的窗口后面")
+        case .behind: note.stringValue = String(localized: "小飞的窗口在你的窗口后面，没挪过")
+        case .live: note.stringValue = String(localized: "实时画面：小飞的窗口在你的窗口后面，没挪过")
+        case .paused: note.stringValue = String(localized: "被挡着：画面不更新，下面的内容要露出来才加载；小飞照样在做")
         }
     }
 

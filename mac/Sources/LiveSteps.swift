@@ -37,12 +37,22 @@ enum LiveSteps {
     command: a zsh command; often faster and surer than clicking: open an app, folder, file, web address or settings page, look something up, \
     make, copy, move or unzip files, download. \(commandRules)
     wait: something has to happen by itself first (a page loading, the other player's turn, a download): text = the most seconds, up to 30, \
-    expect = a word or button that shows when it is ready. It goes on as soon as the screen changes. Never use a sleep command.
+    expect = a word or button that shows when it is ready. It goes on as soon as the screen changes. Never use a sleep command. After every action the Mac \
+    itself watches the window until it is still, so what you see is already the result: wait only for something that is visibly still under way.
     watch: things that move or flash by faster than you can look (games, reaction and tracking tests). You see one screen every few seconds, so never \
     chase them yourself: give the rule once and the Mac watches about 60 frames a second and reacts alone until the round is over. id = the button that \
     starts the round (it is pressed for you; leave out if already running), color = "#rrggbb" of the thing (several: separated by commas; for "gap" leave it out unless you see the ring now, the Mac finds it), see = "gap" (a ring with an opening, like the letter C: \
-    presses the key for the side the opening faces; keys = "Up,Right,Down,Left" unless the app says others) or "touch" (clicks the thing as soon as it appears \
-    or while it moves), text = the most seconds. Then look at the result.
+    presses the key for the side the opening faces; keys = "Up,Right,Down,Left" unless the app says others), text = the most seconds. For everything else give rules instead. Then look at the result.
+    watch with rules: use it whenever the same simple reaction is needed again and again, or the moment something shows (press Next until the end, skip or \
+    close something as soon as it can be, press the button that matches, answer by a color, a word or a number), also in everyday work. One line replaces many screens: \
+    rules = up to 8 of {"when":…,"do":…,"area":[left,top,width,height]}, all watched at the same time; until = a word that ends it; id = a start button (optional); text = the most seconds.
+    when: "#rrggbb" (something of that color shows), a word or button text, "/regex/" on the text there, "change" (the area changes), \
+    "same" (what shows in the area looks like one of the items in do), "keep #marker on #zone" (steer a marker so it stays on a moving zone).
+    do: "click it", "click ID" (an item's id; for "same" list all: "click 12,13,14"), "at 320x540" (screenshot pixels, for things without an id), "press KEY" (arrows, letters, digits, Space), \
+    "hold Left,Right" (only for keep). area = screenshot pixels: where to look; give it for change and same, and whenever the thing may be showing already or the same color is elsewhere. \
+    First get to the screen where it runs, so that you see the buttons and the place; then write the rules, never one click at a time.
+    {"kind":"watch","rules":[{"when":"下一步","do":"click it"}],"until":"完成","text":60,"say":"一直点下一步，直到完成"}
+    {"kind":"watch","rules":[{"when":"same","area":[300,200,120,120],"do":"click 12,13,14,15"},{"when":"/[02468]$/","area":[400,90,80,60],"do":"press Space"}],"text":90,"say":"看到哪个点哪个"}
     open_page: text = a full URL. read_page: read all the text of this page. search_web: text = what to search.
     long_task: ONLY as the very first line when nothing is done yet and the goal needs reading a long text first (follow an announcement or instructions, join a campaign described in the text, research several pages); say = what to read. Never for short requests.
     sensitive: leave final payment, passwords or codes, sign-in, disk erasure, permanent file deletion, emptying Trash, and system \
@@ -104,7 +114,15 @@ enum LiveSteps {
         }
         // 盯着画面马上反应：规则对不上的不要（见 Reflex）
         if kind == "watch" {
-            guard let rule = ReflexRule(see: o["see"] as? String ?? "", color: o["color"] as? String ?? "", keys: o["keys"] as? String ?? "",
+            // 同时盯几件事（见 ReflexCues）
+            if let rules = o["rules"] as? [[String: Any]] {
+                guard let line = ReflexCues(rules: rules, until: o["until"] as? String ?? "", start: num("id")?.intValue ?? -1, most: num("text")?.doubleValue ?? 60)?.line else { return nil }
+                out["kind"] = "command"
+                out["command"] = line
+                out["done"] = false
+                return out
+            }
+            guard o["see"] as? String == "gap", let rule = ReflexRule(color: o["color"] as? String ?? "", keys: o["keys"] as? String ?? "",
                                         start: num("id")?.intValue ?? -1, most: num("text")?.doubleValue ?? 90) else { return nil }
             out["kind"] = "command"
             out["command"] = rule.line

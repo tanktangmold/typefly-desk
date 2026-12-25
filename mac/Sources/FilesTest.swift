@@ -104,7 +104,7 @@ enum FilesTest {
         try? OfficeFiles.xlsx([["名称", "数量", "备注"], ["苹果", "3", "红的"], ["梨", "12.5", ""]]).write(to: own1)
         keepCopy(own1)
         let r1b = await read(own1)
-        check("向导自己写的 Excel（没压缩的 zip）读回来一样", r1b.text.hasSuffix("名称\t数量\t备注\n苹果\t3\t红的\n梨\t12.5") && r1b.pages == 1, r1b.text.debugDescription)
+        check("小飞自己写的 Excel（没压缩的 zip）读回来一样", r1b.text.hasSuffix("名称\t数量\t备注\n苹果\t3\t红的\n梨\t12.5") && r1b.pages == 1, r1b.text.debugDescription)
         let bad1 = await read(write("坏的.xlsx", "这不是 zip"))
         check("坏的 Excel：读不出来，告诉你可能的原因", bad1.text.isEmpty && bad1.note == broken, "\(bad1)")
 
@@ -165,7 +165,7 @@ enum FilesTest {
                 if !XMLParser(data: d).parse() { bad3.append(n) }
             }
         } else { bad3.append("zip") }
-        check("向导写的 PPT：5 页，含主题，包内每个 XML 都能解析（不等于已在 Keynote 实机打开）",
+        check("小飞写的 PPT：5 页，含主题，包内每个 XML 都能解析（不等于已在 Keynote 实机打开）",
               bad3.isEmpty && names3.contains("ppt/slides/slide5.xml") && !names3.contains("ppt/slides/slide6.xml") && names3.contains("ppt/theme/theme1.xml"),
               "\(bad3) \(names3)")
         func shapeNames(_ slide: XNode?) -> [String] {

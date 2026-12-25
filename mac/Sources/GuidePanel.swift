@@ -101,7 +101,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         b.style = .plain
         b.square = true
         b.font = .systemFont(ofSize: 13, weight: .bold)
-        b.toolTip = String(localized: "收成小条（向导接着做，点小条再打开）。右键：隐藏、默认怎么放")
+        b.toolTip = String(localized: "收成小条（小飞接着做，点小条再打开）。右键：隐藏、默认怎么放")
         b.setAccessibilityLabel(String(localized: "收成小条"))
         b.onRightClick = { [weak self] e in self?.showLookMenu(e, from: b) }
         return b
@@ -150,7 +150,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         }
         add(String(localized: "语音回复"), #selector(voiceOnOff), on: Speaker.on)
         add(String(localized: "说「呼叫小飞」就来"), #selector(wakeOnOff), on: WakeWord.on)
-        menu.items.last?.toolTip = String(localized: "不用按键，说「呼叫小飞，帮我……」。向导没打开时麦克风也一直开着，只在这台 Mac 上认字，不上传、不保存；锁屏时不听")
+        menu.items.last?.toolTip = String(localized: "不用按键，说「呼叫小飞，帮我……」。小飞没打开时麦克风也一直开着，只在这台 Mac 上认字，不上传、不保存；锁屏时不听")
         menu.addItem(.separator())
         if let v = Voices.info(for: Voices.main) { add(String(localized: "声音：\(v.name)"), nil) }
         add(String(localized: "换一个声音…"), #selector(voiceChoose))
@@ -165,7 +165,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         let b = MicButton(image: Self.symbol("paperclip"), target: self, action: #selector(attachTapped))
         b.isBordered = false
         b.refusesFirstResponder = true
-        b.toolTip = String(localized: "放入文件：Excel、Word、PPT、PDF、照片（可以多选，也可以直接拖到这里）。向导在这台 Mac 上读出内容，按内容做任务")
+        b.toolTip = String(localized: "放入文件：Excel、Word、PPT、PDF、照片（可以多选，也可以直接拖到这里）。小飞在这台 Mac 上读出内容，按内容做任务")
         b.setAccessibilityLabel(String(localized: "放入文件"))
         return b
     }()
@@ -231,7 +231,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     private lazy var changeButton = PillButton(title: String(localized: "改"), target: self, action: #selector(changeTapped))
     private lazy var keepButton = PillButton(title: String(localized: "不改"), style: .secondary, target: self, action: #selector(keepTapped))
     private lazy var openButton = PillButton(title: "", target: self, action: #selector(openTapped))
-    private lazy var restartButton = PillButton(title: String(localized: "重启向导"), style: .secondary, target: self, action: #selector(restartTapped))
+    private lazy var restartButton = PillButton(title: String(localized: "重启小飞"), style: .secondary, target: self, action: #selector(restartTapped))
     private lazy var nextButton = PillButton(title: String(localized: "下一步"), style: .secondary, target: self, action: #selector(nextTapped))
     private lazy var closeButton = PillButton(title: String(localized: "关闭"), style: .secondary, target: self, action: #selector(closeTapped))
     private lazy var fillButton = PillButton(title: String(localized: "填进去"), target: self, action: #selector(fillTapped))
@@ -336,7 +336,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         let row = SegmentTrack(views: modeButtons)
         row.setAccessibilityElement(true)
         row.setAccessibilityRole(.radioGroup)
-        row.setAccessibilityLabel(String(localized: "向导怎么帮你"))
+        row.setAccessibilityLabel(String(localized: "小飞怎么帮你"))
         return row
     }()
     /// 「不回的时候：10 秒后自动 ▾」：做法按钮那一排的最右边（和 Windows 版一样）
@@ -344,7 +344,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         let b = NSButton(title: "", target: self, action: #selector(autoPickTapped(_:)))
         b.isBordered = false
         b.refusesFirstResponder = true
-        b.toolTip = String(localized: "向导给了建议、你没回的时候怎么办（发送、付款、删除、安装、登录永远等你自己按）")
+        b.toolTip = String(localized: "小飞给了建议、你没回的时候怎么办（发送、付款、删除、安装、登录永远等你自己按）")
         return b
     }()
     /// 「我的技能」：还没提问时在做法按钮那一排（存着的做法、提醒和定时）
@@ -369,7 +369,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         b.attributedTitle = NSAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
                                                                       .foregroundColor: GuideTheme.accent])
         b.setAccessibilityLabel(t)
-        b.toolTip = String(localized: "向导帮你做成的事：让它做了什么、什么时候、做了哪几步；可以删")
+        b.toolTip = String(localized: "小飞帮你做成的事：让它做了什么、什么时候、做了哪几步；可以删")
         b.isHidden = true
         return b
     }()
@@ -382,7 +382,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         b.attributedTitle = NSAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
                                                                       .foregroundColor: GuideTheme.accent])
         b.setAccessibilityLabel(t)
-        b.toolTip = String(localized: "你自己做一遍，向导记下每一步，存成技能：下次它照着做，也能定时自动做。密码、验证码不记")
+        b.toolTip = String(localized: "你自己做一遍，小飞记下每一步，存成技能：下次它照着做，也能定时自动做。密码、验证码不记")
         b.isHidden = true
         return b
     }()
@@ -800,10 +800,10 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
             how = String(localized: "圈出来给你看，你自己点。")
             short = String(localized: "圈出来给你看，你自己点。")
         case .together:
-            how = String(localized: "能做的向导直接做（点、滚、改设置、填字），不一步步问你；你随时可以自己插手。")
-            short = String(localized: "能做的向导直接做，你随时可以插手。")
+            how = String(localized: "能做的小飞直接做（点、滚、改设置、填字），不一步步问你；你随时可以自己插手。")
+            short = String(localized: "能做的小飞直接做，你随时可以插手。")
         case .goal:
-            how = String(localized: "说一句要做什么：向导直接开始，在后台一口气做完，最后给你一张改动清单。")
+            how = String(localized: "说一句要做什么：小飞直接开始，在后台一口气做完，最后给你一张改动清单。")
             short = String(localized: "说一句，一口气做完。")
         }
         modeLong = how + (m == .goal ? String(localized: "发送、删除、安装都直接做；付款、密码你自己来。") : String(localized: "发送、付款、删除留给你自己按。"))
@@ -918,7 +918,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     }
 
     func showBusy(_ text: String, pill: String? = nil) {
-        setMessage(text, kind: .info, busy: true, pill: pill ?? String(localized: "向导在看…"))
+        setMessage(text, kind: .info, busy: true, pill: pill ?? String(localized: "小飞在看…"))
         show(open: nil, follow: false, restart: false, next: false)
     }
 
@@ -1062,7 +1062,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     /// 「打字」这一步：AI 写好的字放在框里给你看；「填进去」替你填（不按发送），「复制」你自己粘贴
     func showType(number: Int, say: String, text: String, canFill: Bool, note: String? = nil, yours: Bool = false) {
         var msg = yours ? say : String(localized: "第 \(number) 步：\(say)")
-        msg += "\n" + (note ?? (canFill ? String(localized: "（点「填进去」，向导替你填好，发送你自己按）")
+        msg += "\n" + (note ?? (canFill ? String(localized: "（点「填进去」，小飞替你填好，发送你自己按）")
                                         : String(localized: "（点「复制」，再到那个框里按 ⌘V 粘贴）")))
         setMessage(msg, kind: .info, busy: false, pill: yours ? Self.yoursPill : String(localized: "第 \(number) 步 · 字写好了"),
                    headline: yours ? Self.yoursHeadline(number) : nil)
@@ -1074,7 +1074,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     /// canRun：向导肯不肯跑（删东西、装软件、sudo……这种不给「运行」）
     func showCommand(number: Int, say: String, command: String, canRun: Bool, note: String? = nil, yours: Bool = false) {
         var msg = yours ? say : String(localized: "第 \(number) 步：\(say)")
-        msg += "\n" + (note ?? String(localized: "（点「运行」，向导在后台替你跑这条命令，不开窗口；跑出来的结果交给 AI 看下一步）"))
+        msg += "\n" + (note ?? String(localized: "（点「运行」，小飞在后台替你跑这条命令，不开窗口；跑出来的结果交给 AI 看下一步）"))
         setMessage(msg, kind: .info, busy: false, pill: yours ? Self.yoursPill : String(localized: "第 \(number) 步 · 等你运行"),
                    headline: yours ? Self.yoursHeadline(number) : nil)
         setDraft(command, code: true)
@@ -1424,7 +1424,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         var text = done ? String(localized: "找到了：\(say)") : mine ? say : String(localized: "第 \(number) 步：\(say)")
         if let note { text += "\n" + note }
         if !pointing { text += "\n" + String(localized: "（这一步圈不出来，照着做完点「下一步」）") }
-        else if mine { text += "\n" + String(localized: "（做好了点「下一步」，向导接着做）") }
+        else if mine { text += "\n" + String(localized: "（做好了点「下一步」，小飞接着做）") }
         setMessage(text, kind: done ? .done : .info, busy: false,
                    pill: done ? String(localized: "找到了 ✓") : mine ? Self.yoursPill : String(localized: "第 \(number) 步 · 等你"),
                    headline: mine ? Self.yoursHeadline(number) : nil, terminal: done)
@@ -1445,7 +1445,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
 
     /// 还没给「辅助功能」权限：先只指路，这里说一声去哪打开
     func showTrustHint() {
-        trustLabel.stringValue = String(localized: "要向导替你点、填字：打开「辅助功能」里的「Typefly Desk」。打开之前先只指给你看。")
+        trustLabel.stringValue = String(localized: "要小飞替你点、填字：打开「辅助功能」里的「Typefly Desk」。打开之前先只指给你看。")
         trustRow.isHidden = false
         relayout()
     }
@@ -1684,7 +1684,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         // 任务窗口不在最前面时 runTitle 是「后台做」
         let k = Swift.max(1, stepNow)
         let at = percent >= 0 ? String(localized: "第 \(k) 步 · 已完成约 \(percent)%") : String(localized: "第 \(k) 步")
-        return runTitle.isEmpty ? String(localized: "向导正在操作：\(at)…") : "\(runTitle)：\(at)"
+        return runTitle.isEmpty ? String(localized: "小飞正在操作：\(at)…") : "\(runTitle)：\(at)"
     }
 
     /// 已完成约百分之几（AI 估的；-1：还不知道）
@@ -1737,7 +1737,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
             notch.hide()
             var line = fullMessage.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
             if line.count > 80 { line = String(line.prefix(80)) + "…" }
-            toast.show(title: String(localized: "向导：\(label)"), line: line, canEnd: working, on: currentScreen)
+            toast.show(title: String(localized: "小飞：\(label)"), line: line, canEnd: working, on: currentScreen)
         } else {
             needsYouNow = true
             showNotch()
@@ -2172,7 +2172,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         let alert = NSAlert()
         alert.messageText = String(localized: "Freefall · 只指给我看")
         if ProcessInfo.processInfo.environment["TYPEFLY_FREEFALL_PROVIDER"] != nil {
-            alert.informativeText = String(localized: "启动环境已指定 Freefall 配置。要在这里更改或停用，请先移除 TYPEFLY_FREEFALL_PROVIDER 并重启向导。")
+            alert.informativeText = String(localized: "启动环境已指定 Freefall 配置。要在这里更改或停用，请先移除 TYPEFLY_FREEFALL_PROVIDER 并重启小飞。")
             alert.addButton(withTitle: String(localized: "知道了"))
             alert.beginSheetModal(for: self)
             return

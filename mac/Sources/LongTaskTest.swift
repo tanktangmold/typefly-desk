@@ -392,7 +392,7 @@ enum LongTaskTest {
         GuideBrain.fakeAnswers = [step("第二件做好", "open", done: true), step("第三件做好", "open", done: true)]
         GuideBrain.fakeMessages = []
         g.start()
-        check("重开向导：问要不要从第 2/3 条接着做", await until(3) { panel.cardTitlesForTest == ["接着做", "不要了"] } && panel.currentMessage.contains("第 2/3 条"),
+        check("重开小飞：问要不要从第 2/3 条接着做", await until(3) { panel.cardTitlesForTest == ["接着做", "不要了"] } && panel.currentMessage.contains("第 2/3 条"),
               panel.currentMessage)
         _ = panel.pressCardForTest("接着做")
         check("接着做：从第 2 条做起，做完；页面编号跟着删掉", await until(8) { panel.currentMessage.contains("长任务做完了") }

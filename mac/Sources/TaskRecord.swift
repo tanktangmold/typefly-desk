@@ -298,7 +298,7 @@ enum ReviewCards {
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd HH:mm"
         var md = "# \(s("title"))\n\n状态：待审核\n\n"
-        md += "- 时间：\(df.string(from: rec.started))，屏幕向导 \(rec.version)（Mac），做法：\(rec.mode)\n"
+        md += "- 时间：\(df.string(from: rec.started))，Typefly Desk \(rec.version)（Mac），做法：\(rec.mode)\n"
         md += "- 目标：\(rec.goal)\n"
         md += "- App：\(rec.app)（\(rec.window)）\n"
         md += "- 怎么结束的：\(rec.end)\(rec.stopWhy.isEmpty ? "" : "；你说：" + rec.stopWhy)\n"

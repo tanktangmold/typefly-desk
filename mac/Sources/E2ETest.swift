@@ -251,7 +251,7 @@ enum E2E {
     /// 开发模式：结束的小结下面问「为什么停？」，点一个；「它做错了」「它太慢了」：用真的 AI 写一张改进建议（存在测试副本的 guide-review 里）
     @MainActor
     static func whyTest(_ g: ScreenGuide, pick n: Int) async {
-        let asked = g.panelState.contains("（开发模式）为什么停？点一个，帮向导改进：")
+        let asked = g.panelState.contains("（开发模式）为什么停？点一个，帮小飞改进：")
         say("开发模式：小结下面问「为什么停？」（我自己不想做了 / 它做错了 / 它太慢了 / 跳过）", asked
             && g.panelState.contains("{[我自己不想做了] [它做错了] [它太慢了] [跳过]}"), g.panelState)
         let before = (try? FileManager.default.contentsOfDirectory(atPath: ReviewCards.folder.path)) ?? []

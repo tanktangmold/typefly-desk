@@ -188,7 +188,7 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
         let line = NSBox()
         line.boxType = .separator
         line.translatesAutoresizingMaskIntoConstraints = false
-        let note = NSTextField(wrappingLabelWithString: String(localized: "向导做成一件事，就自动记在这里；没做成的不列出来，只另外记下步骤和卡在哪里，方便查问题。都只存在这台 Mac 上，密码、验证码、卡号不记；点「全部删除」一起删。"))
+        let note = NSTextField(wrappingLabelWithString: String(localized: "小飞做成一件事，就自动记在这里；没做成的不列出来，只另外记下步骤和卡在哪里，方便查问题。都只存在这台 Mac 上，密码、验证码、卡号不记；点「全部删除」一起删。"))
         note.font = .systemFont(ofSize: 11.5)
         note.textColor = .secondaryLabelColor
         note.translatesAutoresizingMaskIntoConstraints = false
@@ -257,7 +257,7 @@ final class TaskHistoryWindow: NSWindowController, NSWindowDelegate, NSSearchFie
         countLabel.stringValue = entries.isEmpty ? "" : String(localized: "共 \(entries.count) 条")
         deleteAllButton.isEnabled = !entries.isEmpty || FailureLog.any
         if entries.isEmpty {
-            list.addArrangedSubview(label(String(localized: "还没有做成的任务。向导帮你做成一件事（指给我看、一起做、帮我做）以后，会自动记在这里。"), gray: true))
+            list.addArrangedSubview(label(String(localized: "还没有做成的任务。小飞帮你做成一件事（指给我看、一起做、帮我做）以后，会自动记在这里。"), gray: true))
             return
         }
         if items.isEmpty { list.addArrangedSubview(label(String(localized: "没有搜到。"), gray: true)) }

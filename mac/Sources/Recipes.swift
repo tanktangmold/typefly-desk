@@ -432,7 +432,7 @@ final class GuideRecipe {
             s += "\n## " + String(localized: "定时任务") + "\n\n" + items.map { "- " + $0.describe }.joined(separator: "\n") + "\n"
         }
         if !fileName.isEmpty { s += "\n" + String(localized: "成果文件名：") + fileName + "\n" }
-        s += "\n" + String(localized: "（\(created) 用 Typefly Desk \(version) 存的。做法.json 是给向导读的，别手改。）") + "\n"
+        s += "\n" + String(localized: "（\(created) 用 Typefly Desk \(version) 存的。做法.json 是给小飞读的，别手改。）") + "\n"
         return s
     }
 

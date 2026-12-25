@@ -100,7 +100,7 @@ extension SidePreview {
             return (b["vis"] ?? -1, (b["raf"] ?? 0) - (a["raf"] ?? 0), (b["tick"] ?? 0) - (a["tick"] ?? 0), changes(thumbs), changes(shots), text)
         }
         func describe(_ m: (vis: Int, raf: Int, tick: Int, thumbChanges: Int, shotChanges: Int, text: String)) -> String {
-            "visible=\(m.vis) 2 秒动画帧 \(m.raf)、定时器 \(m.tick)；5 张小图变了 \(m.thumbChanges)/4 次；3 张向导截的图变了 \(m.shotChanges)/2 次；读到 \(m.text.count) 个字"
+            "visible=\(m.vis) 2 秒动画帧 \(m.raf)、定时器 \(m.tick)；5 张小图变了 \(m.thumbChanges)/4 次；3 张小飞截的图变了 \(m.shotChanges)/2 次；读到 \(m.text.count) 个字"
         }
         func lines(_ text: String, _ word: String) -> Int { text.components(separatedBy: word).count - 1 }
         /// 往下跳到底：往下滚才出来的内容（IntersectionObserver）出没出来，读到的字里有几条
@@ -284,14 +284,14 @@ extension SidePreview {
             let ownCovered = SidePreview.covered(own.id)
             let d = await measure(own, "D")
             ownFrozen = d.thumbChanges <= 1
-            info("D 向导新开在后面的窗口（\(Int(ownFrame.width))×\(Int(ownFrame.height))，整个被挡住 \(ownCovered)，最前面是白页 \(WindowList.front() == cover)）：" + describe(d))
-            check("准确：向导新开在后面的窗口读整页读到的字和测试页在最前面时一样（\(d.text.count) 个字）", d.text == f.text,
+            info("D 小飞新开在后面的窗口（\(Int(ownFrame.width))×\(Int(ownFrame.height))，整个被挡住 \(ownCovered)，最前面是白页 \(WindowList.front() == cover)）：" + describe(d))
+            check("准确：小飞新开在后面的窗口读整页读到的字和测试页在最前面时一样（\(d.text.count) 个字）", d.text == f.text,
                   "front \(f.text.count) own \(d.text.count)")
             let dl = await lazy(own, "D 在后面时")
             info("D 往下滚才出来的内容：\(dl.items) 条（在最前面时 \(fl.items) 条）")
             await reset(own)
         } else {
-            check("向导平时的做法在测试的 Chrome 里新开一个窗口", false, "OwnWindow.open came back nil")
+            check("小飞平时的做法在测试的 Chrome 里新开一个窗口", false, "OwnWindow.open came back nil")
         }
         await toFront(cover)
 
@@ -344,9 +344,9 @@ extension SidePreview {
                               progress: SidePreview.progressText(step: 3, percent: 40), percent: 40, window: test, working: true)
         sp.update(s, on: screen)
         let hf = sp.handleFrameForTest ?? .zero
-        check("把手：贴着屏幕右边、上下居中，写着「向导在做：…」和进度，点在闪",
+        check("把手：贴着屏幕右边、上下居中，写着「小飞在做：…」和进度，点在闪",
               sp.handleShownForTest && hf.maxX == v.maxX && abs(hf.midY - v.midY) <= 1 && hf.width >= 150 && hf.width <= 250
-              && sp.handleForTest?.titleText == "向导在做：比较三款加热鞋，做成表格给我" && sp.handleForTest?.progressText == "第 3 步 · 已完成约 40%"
+              && sp.handleForTest?.titleText == "小飞在做：比较三款加热鞋，做成表格给我" && sp.handleForTest?.progressText == "第 3 步 · 已完成约 40%"
               && sp.handleForTest?.pulsing == true,
               "\(hf) «\(sp.handleForTest?.titleText ?? "")» «\(sp.handleForTest?.progressText ?? "")»")
         let handlePoint = cg(NSPoint(x: hf.midX, y: hf.midY))
@@ -365,7 +365,7 @@ extension SidePreview {
         let settled = await until(3) { want == nil || sp.panelForTest?.look == want }
         let p1 = sp.panelForTest
         check("真的指到把手上：滑出面板，里面是测试页的小图（被白页整个挡着）；这会儿小图在变 → 写「实时画面」，不变 → 标「画面暂停」（这回另截的 4 张变了 \(nowChanges)/3 次）",
-              hoverOpen && gotPicture && settled && p1?.titleText == "向导在做：比较三款加热鞋，做成表格给我" && p1?.pullEnabled == true
+              hoverOpen && gotPicture && settled && p1?.titleText == "小飞在做：比较三款加热鞋，做成表格给我" && p1?.pullEnabled == true
               && p1?.pausedShown == (p1?.look == .paused),
               "open \(hoverOpen) picture \(gotPicture) look \(String(describing: p1?.look)) note «\(p1?.noteText ?? "")»")
         let pullAt = cg(NSPoint(x: p1?.pullOnScreen.midX ?? 0, y: p1?.pullOnScreen.midY ?? 0))
@@ -385,7 +385,7 @@ extension SidePreview {
         let p2 = sp.panelForTest
         check("在最前面时再指上去：小图一秒刷新一两次（2 秒换了 \(v1 - v0) 次），没有「画面暂停」，「拉出来看」点不了、提示点「收回去」",
               reopen && live && v1 - v0 >= 2 && p2?.pausedShown == false && p2?.pullEnabled == false
-              && p2?.noteText == "向导的窗口在最前面：点「收回去」放回你的窗口后面", "open \(reopen) live \(live) look \(String(describing: p2?.look)) \(v0)→\(v1)")
+              && p2?.noteText == "小飞的窗口在最前面：点「收回去」放回你的窗口后面", "open \(reopen) live \(live) look \(String(describing: p2?.look)) \(v0)→\(v1)")
         let backAt = cg(NSPoint(x: p2?.backOnScreen.midX ?? 0, y: p2?.backOnScreen.midY ?? 0))
         let backed = await click(backAt)
         let coverFront = await until(3) { WindowList.front() == cover }
@@ -422,9 +422,9 @@ extension SidePreview {
             sp.open()
             let gotOwn = await until(6) { (sp.panelForTest?.imageVersion ?? 0) >= base + 4 }
             let po = sp.panelForTest
-            check("面板看向导新开在后面的窗口：量的时候小图\(ownFrozen ? "不动 → 标「画面暂停」、写着向导照样在读、在做" : "在变 → 写「实时画面」")",
+            check("面板看小飞新开在后面的窗口：量的时候小图\(ownFrozen ? "不动 → 标「画面暂停」、写着小飞照样在读、在做" : "在变 → 写「实时画面」")",
                   gotOwn && (ownFrozen ? po?.look == .paused && po?.pausedShown == true
-                                         && po?.noteText == "被挡着：画面不更新，下面的内容要露出来才加载；向导照样在做"
+                                         && po?.noteText == "被挡着：画面不更新，下面的内容要露出来才加载；小飞照样在做"
                                        : po?.look == .live),
                   "look \(String(describing: po?.look)) «\(po?.noteText ?? "")»")
             sp.close()
@@ -434,7 +434,7 @@ extension SidePreview {
             SidePreview.closeAfter = 2
         }
         watcher.invalidate()
-        check("从头到尾：向导没变成前台，面板、把手没抢键盘", !tookFront && !tookKey, "front \(tookFront) key \(tookKey)")
+        check("从头到尾：小飞没变成前台，面板、把手没抢键盘", !tookFront && !tookKey, "front \(tookFront) key \(tookKey)")
         sp.hide()
         check("做完、结束：把手、面板都收走", !sp.handleShownForTest && sp.panelForTest == nil && !sp.isOpen)
         check("测试中途你没有回来动鼠标（动了的话后面那些真指、真点没做完，要重测）", !userBack)

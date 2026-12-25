@@ -15,6 +15,17 @@ if CommandLine.arguments.contains("--mcp-selftest") {
     RunLoop.main.run()
 }
 
+// 开发用：TypeflyGuide --mcp-serve —— 只开一个 MCP 接口（随机端口、随机令牌，印在第一行），不碰正在跑的小飞，也不写 mcp.json
+if CommandLine.arguments.contains("--mcp-serve") {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    NSApplication.shared.setActivationPolicy(.accessory)
+    MainActor.assumeIsolated {
+        MCPServer.shared.start(test: true)
+        print("\(MCPServer.shared.url) \(MCPServer.shared.token)")
+    }
+    NSApplication.shared.run()
+}
+
 if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--check-screen" {
     exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
 }

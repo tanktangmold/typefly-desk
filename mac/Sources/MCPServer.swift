@@ -265,11 +265,18 @@ struct MCPOut {
          "description": "Scroll a list or area (the control id, or the middle of the window) one page: up, down, left or right.",
          "inputSchema": obj(["window_id": win, "id": item, "direction": ["type": "string", "enum": ["up", "down", "left", "right"]], "read_after": after], ["direction"])],
         ["name": "react", "title": "Watch and react",
-         "description": "For things that move or flash by too fast for screenshots (games, reaction and tracking tests): the Mac watches the window about 60 times a second and reacts by itself until nothing shows for 3 seconds or the time is up, then returns what it did and the new list. see=gap: a ring with an opening (like the letter C), presses the key for the side the opening faces. see=touch: clicks the thing as soon as it appears.",
-         "inputSchema": obj(["window_id": win, "see": ["type": "string", "enum": ["gap", "touch"]], "color": ["type": "string", "description": "Color of the thing, #rrggbb (roughly). Several: separated by commas. Optional for gap: the ring is found by itself."],
+         "description": "For things that move or flash by too fast for screenshots (games, reaction and tracking tests): the Mac watches the window about 60 times a second and reacts by itself until nothing shows for 3 seconds or the time is up, then returns what it did and the new list. see=gap: a ring with an opening (like the letter C), presses the key for the side the opening faces. Everything else: give rules.",
+         "inputSchema": obj(["window_id": win, "see": ["type": "string", "enum": ["gap"]], "color": ["type": "string", "description": "Color of the ring, #rrggbb (roughly). Several: separated by commas. Optional: the ring is found by itself."],
                              "keys": ["type": "string", "description": "Four keys for up, right, down, left. Default \"Up,Right,Down,Left\"."],
                              "id": ["type": "integer", "description": "Control to press first to start the round (its number in the latest list)."],
-                             "seconds": ["type": "integer", "description": "The most seconds, up to 100 (default 90)."], "read_after": after], ["see"])],
+                             "seconds": ["type": "integer", "description": "The most seconds, up to 100 (default 90)."],
+                             "rules": ["type": "array", "maxItems": 8, "description": "Instead of see: several rules watched at the same time, for games and for everyday work (press Next until the end, skip as soon as possible, press the button that matches). when: \"#rrggbb\" (that color shows), a word or button text, \"/regex/\" on the text there, \"change\" (the area changes), \"same\" (what shows in the area looks like one of the controls in do), \"keep #marker on #zone\" (steer a marker so it stays on a moving zone). do: \"click it\", \"click ID\" (for same: \"click 12,13,14\"), \"at 320x540\" (screen points), \"press KEY\", \"hold Left,Right\" (keep only).",
+                                       "items": obj(["when": ["type": "string"], "do": ["type": "string"], "area": ["type": "array", "items": ["type": "integer"], "description": "[x, y, width, height] in screen points: where to look."]], ["when", "do"])],
+                             "until": ["type": "string", "description": "With rules: stop when this text shows."], "read_after": after])],
+        ["name": "wait", "title": "Wait for the window",
+         "description": "Wait without polling: returns as soon as the text in until shows (plain text or /regex/), or, without until, as soon as the window has changed since your last read and is still again. Then returns the new list.",
+         "inputSchema": obj(["window_id": win, "until": ["type": "string"], "seconds": ["type": "integer", "description": "The most seconds, up to 100 (default 30)."], "read_after": after]),
+         "annotations": ["readOnlyHint": true]],
         ["name": "open", "title": "Open an app or link",
          "description": "Open (or bring up) an app by name, or a URL / file path, and return its window's control list.",
          "inputSchema": obj(["target": ["type": "string", "description": "App name (\"Notes\"), URL or file path."]], ["target"])],
@@ -291,7 +298,7 @@ struct MCPOut {
         case "read_window":
             guard let w = window(a) else { return noWindow(a) }
             return MCPOut(text: await read(w, controlsOnly: a["controls_only"] as? Bool ?? false))
-        case "click", "toggle", "set_text", "choose", "press_key", "type_text", "scroll", "react":
+        case "click", "toggle", "set_text", "choose", "press_key", "type_text", "scroll", "react", "wait":
             return await act(name, a)
         case "open": return await open(a["target"] as? String ?? "")
         case "menu": return await menu(a)
@@ -402,10 +409,15 @@ struct MCPOut {
             guard let found = list.first(where: { $0.id == n }) else {
                 return MCPOut(text: "No control \(n) in the last list of window \(w.id). Read it again.", error: true)
             }
-            guard await AX.run({ AX.stillThere(found) }) else {
-                return MCPOut(text: "Control \(n) moved or changed since the last read. New list:\n" + (await read(w)), error: true)
+            var now = found
+            if !(await AX.run({ AX.stillThere(found) })) {
+                // 还是那个东西、只是挪了位置：跟过去做
+                guard !GuideStep.requiresManualReview(found.name), let to = await AX.movedTo(found, in: w) else {
+                    return MCPOut(text: "Control \(n) moved or changed since the last read. New list:\n" + (await read(w)), error: true)
+                }
+                now.frame = to
             }
-            it = found
+            it = now
         } else if ["click", "toggle", "set_text", "choose"].contains(name) {
             return MCPOut(text: "Give the control's id.", error: true)
         }
@@ -415,6 +427,11 @@ struct MCPOut {
         if let it, name != "scroll" { Ripple.show(at: p) }
         var said: String
         var ok = true
+        // 一直看着这个窗口（20 秒没再用就闭上）：做完什么时候变的、什么时候停下来，看着画面说
+        await LiveEye.look(at: w)
+        let eye = LiveEye.seeing(w)
+        let windows = WindowList.ids(of: w.pid)
+        if name != "wait" { eye?.beforeAct() }
         switch name {
         case "click", "toggle":
             var acted = await AX.run { name == "click"
@@ -453,10 +470,23 @@ struct MCPOut {
             if !acted.ok { await AX.postWheel(dir, at: p, window: w); acted = Acted(did: .done, how: "wheel") }
             ok = acted.ok
             said = "\(acted.did.rawValue) (\(acted.how))"
+        case "wait":
+            let r = await wait(w, eye, until: a["until"] as? String ?? "", most: min(100, max(1, Double(a["seconds"] as? Int ?? 30))))
+            ok = r.ok
+            said = r.line
+        case "react" where a["rules"] != nil:
+            guard let rules = a["rules"] as? [[String: Any]],
+                  let cues = ReflexCues(rules: rules, until: a["until"] as? String ?? "", start: a["id"] as? Int ?? -1, most: min(100, Double(a["seconds"] as? Int ?? 60))) else {
+                return MCPOut(text: "Could not read the rules. Each needs when and do; change and same need area; same needs several ids in do; words about paying, deleting or sending are refused.", error: true)
+            }
+            // 位置写的是屏幕上的点（和 read_window 一样）
+            let r = await Reflex.run(cues, in: w, items: MCPServer.shared.lists[w.id] ?? [], look: Reflex.Look(frame: CGRect(x: 0, y: 0, width: 1, height: 1), size: CGSize(width: 1, height: 1))) { true }
+            ok = r.ok
+            said = r.line
         case "react":
-            guard let rule = ReflexRule(see: a["see"] as? String ?? "", color: a["color"] as? String ?? "", keys: a["keys"] as? String ?? "",
+            guard a["see"] as? String == "gap", let rule = ReflexRule(color: a["color"] as? String ?? "", keys: a["keys"] as? String ?? "",
                                         most: min(100, Double(a["seconds"] as? Int ?? 90))) else {
-                return MCPOut(text: "Give see (gap or touch), color as #rrggbb (required for touch), and four plain keys if not the arrows.", error: true)
+                return MCPOut(text: "Give rules, or see = gap (with color as #rrggbb if you know it, and four plain keys if not the arrows).", error: true)
             }
             let r = await Reflex.run(rule, in: w, start: it) { true }
             ok = r.ok
@@ -465,12 +495,40 @@ struct MCPOut {
         }
         var out = "\(name): \(said)"
         if a["read_after"] as? Bool ?? true {
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            if let eye, !["wait", "react"].contains(name) {
+                let own = it.flatMap { i in AX.topLeft(w).map { i.frame.offsetBy(dx: -$0.minX, dy: -$0.minY) } }
+                await ScreenGuide.calm(eye, w, 0.6, except: own, windows: windows)
+                if let c = eye.change(except: own) { out += String(format: " (the window changed and has been still for %.1f s)", c.still) }
+                else if WindowList.ids(of: w.pid) == windows, eye.change() == nil { out += " (nothing in the window changed)" }
+            } else if eye == nil { try? await Task.sleep(nanoseconds: 350_000_000) }
             // 点开了新窗口（对话框、新文档）：读最上面那个同一 App 的窗口
             let now = WindowList.top(of: w.pid).map { TaskWindow(id: $0, pid: w.pid) } ?? w
             out += "\n\n" + (await read(WindowList.exists(w.id) && !WindowList.sitsOn(now.id, w.id) && now.id != w.id ? now : (WindowList.exists(w.id) ? w : now)))
         }
+        Task { try? await Task.sleep(nanoseconds: 21_000_000_000); if !ScreenGuide.shared.active { LiveEye.shutIdle() } }
         return MCPOut(text: out, error: !ok)
+    }
+
+    /// 等：出现说好的字，或者画面变了、又停下来
+    static func wait(_ w: TaskWindow, _ eye: LiveEye?, until: String, most: Double) async -> (ok: Bool, line: String) {
+        let t0 = CACurrentMediaTime(), want = until.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 从上一次动手算起：等之前就变了的也算
+        let base = MCPServer.shared.lists[w.id].map(AX.signature)
+        var readAt = -1.0, seenAt = -1.0
+        while CACurrentMediaTime() - t0 < most, WindowList.exists(w.id) {
+            let t = CACurrentMediaTime() - t0, event = eye?.lastEvent ?? 0
+            if t - readAt > (event != seenAt ? 0.12 : 0.5) {
+                readAt = t; seenAt = event
+                let items = await AX.run { AX.readItems(in: w) }
+                if !want.isEmpty {
+                    if let hit = items.first(where: { CueReader.matches($0.name, want) }) { return (true, String(format: "\"%@\" is there after %.1f s", String(hit.name.prefix(80)), CACurrentMediaTime() - t0)) }
+                } else if let base, AX.signature(items) != base, (event == 0 || CACurrentMediaTime() - event > 0.4) {
+                    return (true, String(format: "the window changed after %.1f s", CACurrentMediaTime() - t0))
+                }
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return (false, want.isEmpty ? "nothing changed" : "\"\(want)\" did not show")
     }
 
     /// 整个框换成这段字：能直接写值就写（核对写进去了），不能就全选再打
@@ -671,7 +729,7 @@ enum MCPRPC_plain {
         c("通知不回（202）", await post(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0 == 202)
         let tools = ((await post(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).1?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
         let names = Set(tools.compactMap { $0["name"] as? String })
-        c("工具清单齐：读、点、填、选、开关、按键、打字、滚、开、菜单、截图", names == ["react", "list_windows", "read_window", "click", "set_text", "choose", "toggle", "press_key", "type_text", "scroll", "open", "menu", "screenshot"])
+        c("工具清单齐：读、点、填、选、开关、按键、打字、滚、开、菜单、截图、等", names == ["react", "list_windows", "read_window", "click", "set_text", "choose", "toggle", "press_key", "type_text", "scroll", "open", "menu", "screenshot", "wait"])
         let err = await post(#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).1?["error"] as? [String: Any]
         c("不认识的方法：报 -32601", err?["code"] as? Int == -32601)
         let batch = await post(#"[{"jsonrpc":"2.0","id":4,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/x"}]"#)
@@ -716,7 +774,7 @@ enum MCPRPC_plain {
         }
         c("任意快捷键能按（cmd+b、ctrl+option+a、f5）", KeyPress.parse("cmd+b", anyKey: true) != nil && KeyPress.parse("ctrl+option+a", anyKey: true) != nil && KeyPress.parse("f5", anyKey: true) != nil)
         c("清倒废纸篓 ⌘⇧⌫ 不按", KeyPress.parse("cmd+shift+delete", anyKey: true) == nil)
-        c("向导自己的按键规矩不变（cmd+b 不按）", Asked.full || KeyPress.parse("cmd+b") == nil)
+        c("小飞自己的按键规矩不变（cmd+b 不按）", Asked.full || KeyPress.parse("cmd+b") == nil)
         c("App 认英文名：Finder", MCPTools.running("finder") != nil)
         s.stop()
         print(fails == 0 ? "MCP selftest: all ok" : "MCP selftest: \(fails) failed")

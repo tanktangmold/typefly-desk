@@ -5,17 +5,13 @@ import ScreenCaptureKit
 
 // MARK: - 盯着画面马上反应（0.19.23）：会动的东西，AI 只在开头定一次规则，之后这台 Mac 自己一帧一帧看、自己按
 //
-// 看一眼、问一次 AI 要 2–4 秒，飞过去的东西等不了那么久。所以 AI 只说：盯哪个颜色、看什么（环的缺口朝哪边 / 出来就点它）、
+// 看一眼、问一次 AI 要 2–4 秒，飞过去的东西等不了那么久。所以 AI 只说：盯哪个颜色的环（缺口朝哪边就按哪个键）、
 // 按哪几个键；这里每秒看约 60 帧，看准了就按，几十毫秒一次，不问 AI、不花额度。画面只在内存里看，不存、不传。
-// 只送键、点击给这一个窗口；不认识的键不按，付款、删除、发送这类按钮不点。
+// 只送键给这一个窗口；不认识的键不按。别的反应（出来就点、点一样的、看字、跟住）在 ReflexCues.swift。
 
+/// 一个有缺口的环：缺口朝上、右、下、左，按对应的键
 struct ReflexRule: Equatable {
-    enum See: String {
-        case gap      // 一个有缺口的环：缺口朝上、右、下、左，按对应的键
-        case touch    // 这个颜色的东西一出来（或者在动）就点它
-    }
-    var see: See
-    /// 盯哪几种颜色（最多 6 种，大概就行）。带缺口的环可以不给：自己找（见 ReflexScout）
+    /// 盯哪几种颜色（最多 6 种，大概就行）。可以不给：自己找（见 ReflexScout）
     var colors: [UInt32]
     /// 上、右、下、左各按哪个键
     var keys: [String] = ["Up", "Right", "Down", "Left"]
@@ -30,15 +26,13 @@ struct ReflexRule: Equatable {
         ["up", "right", "down", "left", "space"].contains(k.lowercased()) || (k.count == 1 && k.first!.isASCII && (k.first!.isLetter || k.first!.isNumber))
     }
 
-    init?(see: String, color: String, keys: String = "", start: Int = -1, most: Double = 90) {
-        guard let s = See(rawValue: see.lowercased()) else { return nil }
+    init?(color: String, keys: String = "", start: Int = -1, most: Double = 90) {
         let hex = color.split(whereSeparator: { ", +;".contains($0) }).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#")) }
         let cs = hex.compactMap { $0.count == 6 ? UInt32($0, radix: 16) : nil }
-        if s == .gap && (hex.isEmpty || hex == ["any"]) { colors = [] } else {
+        if hex.isEmpty || hex == ["any"] { colors = [] } else {
             guard !cs.isEmpty, cs.count == hex.count, cs.count <= 6 else { return nil }
             colors = cs
         }
-        self.see = s
         let ks = keys.split(whereSeparator: { ", ".contains($0) }).map(String.init)
         if !ks.isEmpty {
             guard ks.count == 4, ks.allSatisfy(Self.keyOK) else { return nil }
@@ -49,11 +43,11 @@ struct ReflexRule: Equatable {
     }
 
     /// 走命令那条路（和 wait 一样）：写成一行，跑的时候再读回来
-    var line: String { "\(Self.word) \(see.rawValue) \(colors.isEmpty ? "any" : colors.map { String(format: "%06x", $0) }.joined(separator: "+")) \(keys.joined(separator: ",")) \(start) \(Int(most))" }
+    var line: String { "\(Self.word) gap \(colors.isEmpty ? "any" : colors.map { String(format: "%06x", $0) }.joined(separator: "+")) \(keys.joined(separator: ",")) \(start) \(Int(most))" }
     init?(line: String) {
         let p = line.split(separator: " ").map(String.init)
-        guard p.count == 6, p[0] == Self.word, let start = Int(p[4]), let most = Double(p[5]) else { return nil }
-        self.init(see: p[1], color: p[2], keys: p[3], start: start, most: most)
+        guard p.count == 6, p[0] == Self.word, p[1] == "gap", let start = Int(p[4]), let most = Double(p[5]) else { return nil }
+        self.init(color: p[2], keys: p[3], start: start, most: most)
     }
 }
 
@@ -62,6 +56,8 @@ struct ReflexBlob {
     var runs: [(y: Int32, a: Int32, b: Int32)] = []
     var count = 0
     var x0 = Int32.max, x1 = Int32.min, y0 = Int32.max, y1 = Int32.min
+    /// 正中间是空的时候，里面的一个点
+    var inside: CGPoint?
     var center: CGPoint { CGPoint(x: CGFloat(x0 + x1 + 1) / 2, y: CGFloat(y0 + y1 + 1) / 2) }
     var width: Int { Int(x1 - x0) + 1 }
     var height: Int { Int(y1 - y0) + 1 }
@@ -237,8 +233,6 @@ struct ReflexScout {
 
 /// 看准一个、做一下、等它走掉再看下一个。只算，不碰屏幕
 struct ReflexMind {
-    enum Act: Equatable { case key(Int), click(CGPoint) }
-    let see: ReflexRule.See
     private(set) var seen = 0, acted = 0
     private(set) var lastSeen: Double?
     /// 一直不动的（界面上同样颜色的按钮、标志）：不理
@@ -250,22 +244,11 @@ struct ReflexMind {
     /// 最近一次看到的缺口（写日志用）
     private(set) var last: ReflexBlob.Gap?
 
-    init(_ see: ReflexRule.See) { self.see = see }
-
-    /// 要点的东西（touch）：开局以前就有的是界面；每一个分开记，点过几次
-    private var before: [CGRect] = []
-    private var last2: [(center: CGPoint, size: Int)] = []
-    private var tried: [(center: CGPoint, t: Double, tries: Int, near: Double)] = []
-
-    /// 要按「开始」了：现在画面上的都是界面
-    mutating func snapshot() { before = still.map(\.box) }
-
     /// 正式开始：之前只是看看，不算理过
-    mutating func begin() { tried = []; track = nil; done = nil; speed = .zero; seen = 0; acted = 0; lastSeen = nil }
+    mutating func begin() { track = nil; done = nil; speed = .zero; seen = 0; acted = 0; lastSeen = nil }
 
-    /// free：手上没有正在按的一下（点击要一下一下来，叠在一起网页会当成拖）
-    mutating func look(_ blobs: [ReflexBlob], at t: Double, free: Bool = true) -> Act? {
-        if see == .touch { return touch(blobs, at: t, free: free) }
+    /// 返回按第几个键
+    mutating func look(_ blobs: [ReflexBlob], at t: Double) -> Int? {
         // 记住没动的
         var kept: [(box: CGRect, since: Double, last: Double)] = still.filter { $0.last >= frameAt }
         var fresh: [ReflexBlob] = []
@@ -287,42 +270,7 @@ struct ReflexMind {
         let g = best.gap, whole = g.other <= 5 && g.wide <= 120
         let dir = whole ? [270.0, 0, 90, 180].firstIndex { abs(remainder(g.angle - $0, 360)) <= 20 } ?? -1 : -1
         last = g
-        return follow(best.gap.center, size: best.blob.count, dir: dir, need: 2, at: t).map { _ in .key(dir) }
-    }
-
-    /// 出来就点：同时有好几个也一个一个点。两帧都看到了才点；点过的半秒内不再点，点两次还在的就不理了
-    private mutating func touch(_ blobs: [ReflexBlob], at t: Double, free: Bool) -> Act? {
-        let dt = min(0.12, max(0.004, t - frameAt)), prev = last2
-        frameAt = t
-        last2 = blobs.map { ($0.center, $0.count) }
-        still = blobs.map { (CGRect(x: CGFloat($0.x0), y: CGFloat($0.y0), width: CGFloat($0.width), height: CGFloat($0.height)), t, t) }
-        var best: (at: CGPoint, center: CGPoint, tries: Int, size: Int)?
-        for (n, b) in blobs.enumerated() {
-            let box = still[n].box
-            if before.contains(where: { abs($0.minX - box.minX) < 3 && abs($0.minY - box.minY) < 3 && abs($0.maxX - box.maxX) < 3 && abs($0.maxY - box.maxY) < 3 }) { continue }
-            let c = b.center
-            guard let p = prev.min(by: { hypot($0.center.x - c.x, $0.center.y - c.y) < hypot($1.center.x - c.x, $1.center.y - c.y) }),
-                  hypot(p.center.x - c.x, p.center.y - c.y) < max(8, 1500 * dt), abs(p.size - b.count) * 100 <= 15 * max(p.size, b.count) else { seen += 1; lastSeen = t; continue }
-            var tries = 0
-            if let i = tried.firstIndex(where: { hypot($0.center.x - c.x, $0.center.y - c.y) < 8 }) {
-                tried[i].near = t
-                tries = tried[i].tries
-                if tries >= 2 { continue }
-                if t - tried[i].t < 0.5 { lastSeen = t; continue }
-            }
-            lastSeen = t
-            // 没点过的先点，再点大的
-            if let k = best, (k.tries, -k.size) <= (tries, -b.count) { continue }
-            // 在动的：往前估一点（送到要约 50 毫秒）
-            best = (CGPoint(x: c.x + (c.x - p.center.x) / dt * 0.05, y: c.y + (c.y - p.center.y) / dt * 0.05), c, tries, b.count)
-        }
-        // 那里已经没有东西了：忘掉，以后同一个地方再出来的是新的
-        tried.removeAll { t - $0.near > 0.1 }
-        guard free, let best else { return nil }
-        tried.removeAll { hypot($0.center.x - best.center.x, $0.center.y - best.center.y) < 8 }
-        tried.append((best.center, t, best.tries + 1, t))
-        acted += 1
-        return .click(best.at)
+        return follow(best.gap.center, size: best.blob.count, dir: dir, need: 2, at: t) ? dir : nil
     }
 
     private mutating func gone(_ t: Double) {
@@ -330,8 +278,8 @@ struct ReflexMind {
         if let k = track, t - k.t > 0.025 { track = nil; done = nil; speed = .zero }
     }
 
-    /// 是不是同一个；看清了、还没理过它：返回它在哪
-    private mutating func follow(_ c: CGPoint, size: Int, dir: Int, need: Int, at t: Double) -> CGPoint? {
+    /// 是不是同一个；看清了、还没理过它
+    private mutating func follow(_ c: CGPoint, size: Int, dir: Int, need: Int, at t: Double) -> Bool {
         lastSeen = t
         var same = 0
         if let k = track, t - k.t < 0.12, hypot(c.x - k.center.x, c.y - k.center.y) < max(60, 3000 * (t - k.t)) {
@@ -345,12 +293,12 @@ struct ReflexMind {
             speed = .zero
         }
         track = (c, size, dir, same, t)
-        guard dir >= 0, same >= need else { return nil }
+        guard dir >= 0, same >= need else { return false }
         // 理过它了：半秒还在，说明没收到，再来一次（最多三次）
-        if let d = done { guard t - d.t > 0.5, d.tries < 3 else { return nil } }
+        if let d = done { guard t - d.t > 0.5, d.tries < 3 else { return false } }
         done = (c, t, (done?.tries ?? 0) + 1)
         acted += 1
-        return c
+        return true
     }
 }
 
@@ -364,15 +312,15 @@ final class ReflexEye: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     private let hands = DispatchQueue(label: "com.tank.Typefly.Guide.reflex.hands", qos: .userInteractive)
     private let lock = NSLock()
     private var stream: SCStream?
-    private var armed = false, broken = false, clicking = false
+    private var armed = false, broken = false
     private var lastBlobs: [ReflexBlob] = []
     private(set) var frames = 0, slowest = 0.0, total = 0.0
-    private var pressed = [0, 0, 0, 0], refused = 0
+    private var pressed = [0, 0, 0, 0]
 
     init(_ rule: ReflexRule, _ window: TaskWindow, codes: [CGKeyCode]) {
         self.rule = rule; self.window = window; self.codes = codes
         sight = ReflexSight(rule.colors)
-        mind = ReflexMind(rule.see)
+        mind = ReflexMind()
     }
 
     func open() async throws {
@@ -388,12 +336,11 @@ final class ReflexEye: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
         try await s.startCapture()
         stream = s
     }
-    func snapshot() { lock.withLock { mind.snapshot() } }
     func arm(_ on: Bool) { lock.withLock { if on { mind.begin(); armedAt = CACurrentMediaTime() }; armed = on } }
     func close() async { arm(false); try? await stream?.stopCapture(); stream = nil }
 
-    struct Now { var seen: Int, acted: Int, lastSeen: Double?, broken: Bool, frames: Int, average: Double, slowest: Double, pressed: [Int], refused: Int }
-    var now: Now { lock.withLock { Now(seen: mind.seen, acted: mind.acted, lastSeen: mind.lastSeen, broken: broken, frames: frames, average: total / Double(max(1, frames)), slowest: slowest, pressed: pressed, refused: refused) } }
+    struct Now { var seen: Int, acted: Int, lastSeen: Double?, broken: Bool, frames: Int, average: Double, slowest: Double, pressed: [Int] }
+    var now: Now { lock.withLock { Now(seen: mind.seen, acted: mind.acted, lastSeen: mind.lastSeen, broken: broken, frames: frames, average: total / Double(max(1, frames)), slowest: slowest, pressed: pressed) } }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) { lock.withLock { broken = true } }
     func stream(_ stream: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -410,7 +357,7 @@ final class ReflexEye: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
         let t0 = CACurrentMediaTime()
         let width = CVPixelBufferGetWidth(px), height = CVPixelBufferGetHeight(px), stride = CVPixelBufferGetBytesPerRow(px)
         // 没给颜色，或者给的颜色 1 秒了还没找到：自己找
-        let lost = lock.withLock { rule.see == .gap && armed && found == nil && mind.acted == 0 && (rule.colors.isEmpty || t0 - armedAt > 1) }
+        let lost = lock.withLock { armed && found == nil && mind.acted == 0 && (rule.colors.isEmpty || t0 - armedAt > 1) }
         if lost {
             if scout == nil { scout = ReflexScout() }
             if let hit = scout?.look(base, width: width, height: height, stride: stride, at: CMSampleBufferGetPresentationTimeStamp(b).seconds) {
@@ -426,40 +373,19 @@ final class ReflexEye: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     }
 
     private func react(_ blobs: [ReflexBlob], at t: Double, since t0: Double) {
-        let act: ReflexMind.Act? = lock.withLock {
+        let key: Int? = lock.withLock {
             // 还没开始的时候也看着：界面上本来就有的同色东西先记下来
-            let a = mind.look(blobs, at: t, free: !clicking)
+            let i = mind.look(blobs, at: t)
             let took = CACurrentMediaTime() - t0
             frames += 1; total += took; slowest = max(slowest, took)
-            guard armed else { return nil }
-            if case .click = a { clicking = true }
-            if case .key(let i) = a {
-                pressed[i] += 1
-                if let g = mind.last {
-                    guideLog.info("reflex: key \(i) angle \(Int(g.angle)) wide \(Int(g.wide)) other \(Int(g.other)) radius \(Int(g.radius)) at \(Int(g.center.x)),\(Int(g.center.y)) target \(self.mind.seen)")
-                }
+            guard armed, let i else { return nil }
+            pressed[i] += 1
+            if let g = mind.last {
+                guideLog.info("reflex: key \(i) angle \(Int(g.angle)) wide \(Int(g.wide)) other \(Int(g.other)) radius \(Int(g.radius)) at \(Int(g.center.x)),\(Int(g.center.y)) target \(self.mind.seen)")
             }
-            return a
+            return i
         }
-        switch act {
-        case .key(let i): hands.async { [codes, window] in AX.postKey(codes[i], to: window.pid) }
-        case .click(let p): Task { await self.click(p) }
-        case nil: break
-        }
-    }
-
-    private func click(_ p: CGPoint) async {
-        defer { lock.withLock { clicking = false } }
-        let t0 = CACurrentMediaTime()
-        guard let f = WindowList.frame(window.id) else { return }
-        let q = NSPoint(x: f.minX + p.x, y: f.maxY - p.y)
-        // 付款、删除、发送这类不点；链接、写着字的按钮是界面，不是要点的东西（一局完了，结算页上的「再来一次」常常也是这个颜色）
-        let w = window
-        if await AX.run({ AX.resolve(q, in: w, front: true).map { e in
-            AX.risky(e) || AX.role(e) == "AXLink" || ["AXButton", "AXMenuItem", "AXPopUpButton"].contains(AX.role(e)) && !AX.name(e).isEmpty } ?? false }) { lock.withLock { refused += 1 }; return }
-        let looked = CACurrentMediaTime() - t0
-        let ok = await AX.postClick(at: q, window: w)
-        guideLog.info("reflex: click at \(Int(p.x)),\(Int(p.y)) sent \(ok) check \(Int(looked * 1000)) ms")
+        if let key { hands.async { [codes, window] in AX.postKey(codes[key], to: window.pid) } }
     }
 }
 
@@ -479,11 +405,10 @@ final class ReflexEye: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
         do { try await eye.open() } catch { return (false, "could not watch the window") }
         if let it = start {
             try? await Task.sleep(nanoseconds: 250_000_000)
-            eye.snapshot()
             let p = NSPoint(x: it.appKitFrame.midX, y: it.appKitFrame.midY)
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == w.pid
             // 光标可能还停在地址栏、别的框里：先放到「开始」上，不然按的键都进了那个框
-            if rule.see == .gap, let e = it.element {
+            if let e = it.element {
                 await AX.run { _ = AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
                 try? await Task.sleep(nanoseconds: 80_000_000)
             }
@@ -515,10 +440,9 @@ final class ReflexEye: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
         }
         await eye.close()
         let n = eye.now, secs = CACurrentMediaTime() - t0
-        guideLog.notice("reflex: \(rule.see.rawValue, privacy: .public) \(String(format: "%.1f", secs), privacy: .public) s, \(n.frames) frames, \(String(format: "%.1f/%.1f", n.average * 1000, n.slowest * 1000), privacy: .public) ms, targets \(n.seen), acted \(n.acted), \(why, privacy: .public)")
-        var s = String(format: "the Mac watched %@ by itself for %.0f s at %.0f frames per second: %d targets, ", rule.see == .gap ? "the gap" : "for the target", secs, Double(n.frames) / max(1, secs), n.seen)
-        s += rule.see == .gap ? "\(n.acted) key presses (" + zip(rule.keys, n.pressed).map { "\($0) \($1)" }.joined(separator: ", ") + ")" : "\(n.acted) clicks"
-        if n.refused > 0 { s += ", \(n.refused) left alone because they are labelled buttons or links" }
+        guideLog.notice("reflex: \(String(format: "%.1f", secs), privacy: .public) s, \(n.frames) frames, \(String(format: "%.1f/%.1f", n.average * 1000, n.slowest * 1000), privacy: .public) ms, targets \(n.seen), acted \(n.acted), \(why, privacy: .public)")
+        var s = String(format: "the Mac watched the gap by itself for %.0f s at %.0f frames per second: %d targets, ", secs, Double(n.frames) / max(1, secs), n.seen)
+        s += "\(n.acted) key presses (" + zip(rule.keys, n.pressed).map { "\($0) \($1)" }.joined(separator: ", ") + ")"
         return (n.acted > 0, s + "; it stopped because \(why)")
     }
 }
