@@ -49,7 +49,7 @@ How it compares with Skydive (December 2026):
 | What the AI receives | A text list of the window's controls, and a picture of that window when it needs one | [Live video and audio](https://www.macstories.net/news/openais-skydive-redefines-computer-use-again/) |
 | Better at | Fixed rules at reflex speed, private and free to run | Deciding what to do in new situations in real time |
 
-Typefly Desk is an independent project and is not affiliated with OpenAI, Freefall or Human Benchmark. The new rules need Mac 0.19.25 or later: build it from source until the next release.
+Typefly Desk is an independent project and is not affiliated with OpenAI, Freefall or Human Benchmark. The new rules need Mac 0.19.25 or later; the current download has them.
 <!-- /human-benchmark -->
 
 ## What it solves
@@ -115,7 +115,7 @@ The `--mcp` command only relays to the running Typefly Desk, so macOS permission
 
 | | macOS | Windows |
 |---|---|---|
-| Latest download | 0.19.21 | 0.10.0 (0.11.0 RC1 as an unsigned preview) |
+| Latest download | 0.19.26 | 0.10.0 (0.11.0 RC1 as an unsigned preview) |
 | This source | 0.19.26 | 0.10.0 |
 | Lets Claude / ChatGPT / Gemini work the computer (MCP) | ✓ | ✓ |
 | Long tasks: read first, checklist, item by item, resume | ✓ | ✓ |
