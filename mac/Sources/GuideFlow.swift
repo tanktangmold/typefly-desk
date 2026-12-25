@@ -140,6 +140,9 @@ final class ScreenGuide: NSObject {
         didSet { if active != oldValue { DispatchQueue.main.asyncAfter(deadline: .now() + (active ? 0 : 0.8)) { WakeWord.shared.refresh() } } }
     }
     private var goal = ""
+    /// 这个任务里它往框里打过的字、最后打在哪个框里（见 checkSending）
+    private var typedHere: [String] = []
+    private var lastTypedItem: ScreenItem?
     /// 放进来的文件（📎、拖到面板上的；最多 5 个）：向导开着就一直在（接着问也用），关掉向导才清掉（和 Windows 0.7 一样）
     private var files: [AttachedFile] = []
     /// 问题里写了路径的文件夹：向导只看这些（和放进来的文件），关掉向导才清掉
@@ -808,6 +811,8 @@ final class ScreenGuide: NSObject {
     private var claimedByIME = false
     /// 这次打开提问框是为了马上听（按住 ⌃⌥G、点麦克风）：不用再「打开就在听」
     private var startingVoice = false
+    /// 提问框是打开 App 时自己摆出来的，你还没叫它：不开麦克风。旁边的人说的话会被当成任务（0.19.26）
+    private var openedByItself = false
     private var autoListenTask: Task<Void, Never>?
 
     /// 提问框一打开就在听：直接说就行，不用再按住 ⌃⌥G 或点麦克风；打字也照样可以（一打字就不听了）。和 Windows 版一样。
@@ -919,9 +924,17 @@ final class ScreenGuide: NSObject {
         holdTask?.cancel()
     }
 
+    /// 打开 App、点它的链接：把提问框摆出来，不开麦克风。正在做事的不打断，只把面板拿到前面
+    func openedFromOutside() {
+        if active && !goal.isEmpty && !finished { panel.bringUp(); return }
+        start(listen: false)
+    }
+
     /// 点一下 ⌃⌥G、双击 Control
     private func summon(wasActive: Bool) {
-        if !wasActive || !active { start() } else if goal.isEmpty { end() }
+        if !wasActive || !active { start() }
+        else if goal.isEmpty && openedByItself && !talk.on && Self.autoVoice { startTalking() }     // 摆着、还没听：这一下就是叫它
+        else if goal.isEmpty { end() }
         else if finished && !talk.on && Self.autoVoice { startTalking() }      // 做完了、麦克风已经关了：接着说下一件事
         else { panel.toggleNotch() }
     }
@@ -948,6 +961,7 @@ final class ScreenGuide: NSObject {
             startingVoice = false
         }
         autoListenTask?.cancel()
+        openedByItself = false
         talkWanted = wanted
         talk.held = hold
         if talk.on { showTalking(); return }
@@ -1145,6 +1159,7 @@ final class ScreenGuide: NSObject {
         let wasCAD = cadGoal == goal
         goalShown += "；" + t
         goal += "\n" + t
+        Asked.said.append(t)
         if wasCAD {
             cadGoal = goal
             if !CADProposal.continuation(t) && !CADProposal.acknowledgement(t) {
@@ -1227,10 +1242,18 @@ final class ScreenGuide: NSObject {
 
     /// 弹出提问框（已经开着、还没提问时，只把它拿到前面）
     /// quiet：到时间的卡片、照着做法做：不抢前台、不开麦克风、不问上次停下的任务
-    func start(quiet: Bool = false) {
-        if active && goal.isEmpty { if !quiet { panel.focusField() }; return }
+    /// listen：你叫它的（双击 Control、菜单里点的）就听；只是打开了 App 不听，等你叫
+    func start(quiet: Bool = false, listen: Bool = true) {
+        if active && goal.isEmpty {
+            if !quiet {
+                panel.focusField()
+                if listen && openedByItself && !talk.on { openedByItself = false; listenOnOpen() }
+            }
+            return
+        }
         end()
         active = true
+        openedByItself = !listen
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() { frontApp = front }
         // 要帮你做的窗口：你叫出向导时在最前面的那个
         if let only = ScreenShot.onlyWindow, let pid = WindowList.pid(of: only) {
@@ -1330,6 +1353,10 @@ final class ScreenGuide: NSObject {
 
     /// 提问框一打开就在听：直接说就行，不用再按住 ⌃⌥G 或点麦克风；打字也照样可以。和 Windows 版一样等 0.25 秒
     private func listenOnOpen() {
+        if openedByItself {
+            if Self.autoVoice { panel.showMessage(String(localized: "现在没在听。要说话就双击 Control 或点麦克风，也可以直接打字。"), kind: .info, next: false) }
+            return
+        }
         if Self.autoVoice && !startingVoice && ScreenShot.onlyWindow == nil {
             autoListenTask?.cancel()
             autoListenTask = Task { @MainActor [weak self] in
@@ -1975,6 +2002,9 @@ final class ScreenGuide: NSObject {
         actedOnAsked = false
         Asked.reset()
         if mode == .goal && recipeStarting == nil { Asked.follow(q, full: Self.liveOn) }
+        Asked.said = [q]
+        typedHere = []
+        lastTypedItem = nil
         if !Asked.now.isEmpty { guideLog.notice("asked for: \(Asked.now.map(\.name).joined(separator: "; "), privacy: .public)") }
         // 问了新的：上次停下的那个任务不要了；上一个任务还没存的先存上
         if pausedTask != nil || resumeFromFile { PausedTask.clear(); pausedTask = nil; resumeFromFile = false }
@@ -2649,6 +2679,7 @@ final class ScreenGuide: NSObject {
                 goal += "\nThe guide asked the user before starting: " + p.questions.map(\.text).joined(separator: " / ")
                 if !picked.isEmpty { goal += "\nThe user picked: " + picked.joined(separator: "; ") }
                 if !a.isEmpty { goal += "\nThe user answered: " + a }
+                Asked.said += Array(planPicks.values) + (a.isEmpty ? [] : [a])
                 // 没回答的：有回答可点的按推荐的（第一个）来；打了字的，字里没说才按推荐的。没有回答可点的按向导自己的判断来
                 let open = p.questions.indices.filter { planPicks[$0] == nil }
                 let recommended = open.compactMap { i in p.questions[i].options.first.map { "\(p.questions[i].text) → \($0)" } }
@@ -2729,6 +2760,7 @@ final class ScreenGuide: NSObject {
             return
         }
         history.append("The guide asked the user: \(q.say) The user answered: \(answer)")
+        Asked.said.append(answer)
         panel.showHeard(goalShown)
         buddy.state = .thinking
         panel.showBusy(String(localized: "好，接着做…"))
@@ -3981,7 +4013,19 @@ final class ScreenGuide: NSObject {
     /// 往后台的 App 送点击：会不会把那个窗口拿到前面、抢你的界面（实测见 --ax-test post），不会才送
     static var postInBackground = false
 
-    private func show(_ step: GuideStep, screen: NSScreen) {
+    private func show(_ given: GuideStep, screen: NSScreen) {
+        var step = given
+        // 用嘴说的，AI 要把你这句话原样打进别人的框里：多半不是在叫它做事（旁边的人在说话），先问一句
+        if bySpeech, step.kind == .type, doneSays.isEmpty, history.isEmpty, !goalShown.isEmpty, Asked.plain(step.text) == Asked.plain(goalShown) {
+            step.kind = .ask
+            step.say = String(localized: "我听到「\(goalShown)」。要我做什么？")
+            step.options = [String(localized: "把这句话打进框里"), String(localized: "不用了")]
+            askUser(step, number: stepNumber)
+            return
+        }
+        let sending = checkSending(step)
+        if sending == .askedAgain { return }
+        if sending == .yours { step.kind = .sensitive }
         current = step
         buddy.state = .idle
         let number = step.scroll == nil ? stepNumber : 0     // 滚动不编号
@@ -4025,7 +4069,7 @@ final class ScreenGuide: NSObject {
             finish("当前界面上没有可直接核实的数值，请选中要查的对象。",outcome:.partial)
             return
         }
-        if Asked.full && askAgainInstead(step) { return }
+        if Asked.full && sending != .yours && askAgainInstead(step) { return }
         // 防原地打转：同一件事、同一个地方已经连着做了 3 次，AI 还要再做：「一起做」「帮我做」先让 AI 换个完全不同的做法
         // （和 Windows 0.6.6 一样）；换做法的次数用完了才停下来交给你
         if repeatedTooOften(step) {
@@ -4241,8 +4285,40 @@ final class ScreenGuide: NSObject {
         }
     }
 
+    // MARK: 发给别人的：你的原话里叫它发，才发（0.19.26）
+
+    enum Sending { case fine, askedAgain, yours }
+
+    /// 这一步会不会把东西发给别人（消息、评论、邮件、帖子，发给别的 AI 也算），由 AI 看着当时的画面说（sends），不靠哪个 App、哪个按钮名字：
+    /// 它说会发，就要抄出你叫它发的那几个字，这里核对真是你说的、不是要发的内容本身。它没说、样子又像在发的（写消息的框里按回车、
+    /// 叫「发送」的按钮），先问它一次。核对不上的不发：字留在框里，圈给你自己按。
+    private func checkSending(_ step: GuideStep) -> Sending {
+        guard Self.autoWanted, let kind = step.kind, !step.done || step.target != nil || !step.key.isEmpty || kind == .command else { return .fine }
+        if kind == .type {
+            if !step.text.isEmpty { typedHere.append(step.text); lastTypedItem = step.item }
+            return .fine
+        }
+        guard [StepKind.open, .change, .key, .command].contains(kind) else { return .fine }
+        let name = step.targetText ?? ""
+        let looks = kind == .key ? step.key.hasSuffix("Return") && KeyPress.returnSends(app: describe(taskWindow), item: step.item ?? step.focus ?? lastTypedItem, saidNo: step.sends?.lowercased() == "no")
+            : kind != .command && GuideStep.actsOnClick(step.targetKind, name) && Asked.namesSending(name)
+        let said = Asked.said.isEmpty ? [goalShown] : Asked.said
+        switch Asked.sending(step.sends, looks: looks, said: said, typed: typedHere, askedBefore: Asked.doubted.contains("sending " + step.key + name)) {
+        case .fine: return .fine
+        case .yours: break
+        case .askedAgain:
+            Asked.doubted.insert("sending " + step.key + name)
+            if tryAnotherWay(step, "sending: the user's words do not ask for it yet", Self.sendingForAI, evenSensitive: true) { return .askedAgain }
+        }
+        guideLog.notice("sending: left to the user, not asked for in their words")
+        return .yours
+    }
+    static let sendingForAI = "this looks like it sends or posts something, and nothing the user said plainly asks for that. If they did ask, give the same step again with "
+        + "\"sends\" = the whole phrase of theirs that asks for it, copied exactly (the message itself does not count). If it sends nothing to anybody (a new line, a search), "
+        + "give it again with \"sends\":\"no\". Otherwise do not send: leave the text where it is and finish, saying that it is written but not sent."
+
     /// 全部放开时，要停下来以前先问 AI 一句（每件事只问一次）：
-    /// 你说了不要的：不做，换个办法；目标里没明说的发送、删除、退出：真的需要就照做；AI 说「要你自己来」的：不是付款、密码就自己做
+    /// 你说了不要的：不做，换个办法；目标里没明说的删除、退出：真的需要就照做；AI 说「要你自己来」的：不是付款、密码就自己做
     private func askAgainInstead(_ step: GuideStep) -> Bool {
         let name = step.targetText ?? ""
         let clicks = [.open, .change, .sensitive].contains(step.kind) && GuideStep.actsOnClick(step.targetKind, name)
@@ -4252,11 +4328,11 @@ final class ScreenGuide: NSObject {
                                  evenSensitive: true)
         }
         let quits = step.kind == .key && ["Cmd+Q", "Cmd+W", "Cmd+Delete"].contains(step.key)
-        let sends = step.kind == .key && step.key == "Return" && KeyPress.returnSends(app: describe(taskWindow), item: step.item)
-        let asked = quits ? Asked.has("quit") || step.key == "Cmd+Delete" && Asked.has("delete") : sends ? Asked.has("send") : false
-        if clicks && step.kind != .sensitive && GuideStep.soft(name) && !GuideStep.namedByUser(name) || (quits || sends) && !asked {
-            guard Asked.doubted.insert(quits || sends ? step.key : name).inserted else { return false }
-            return tryAnotherWay(step, "not said in the goal: asking once", "this sends, deletes, installs, quits or allows something and the goal does not say so in words. "
+        let asked = quits && (Asked.has("quit") || step.key == "Cmd+Delete" && Asked.has("delete"))
+        // 发送的已经在 checkSending 里核对过
+        if clicks && step.kind != .sensitive && GuideStep.soft(name) && !GuideStep.namedByUser(name) && !Asked.namesSending(name) || quits && !asked {
+            guard Asked.doubted.insert(quits ? step.key : name).inserted else { return false }
+            return tryAnotherWay(step, "not said in the goal: asking once", "this deletes, installs, submits, quits or allows something and the goal does not say so in words. "
                                  + "If the goal needs it, give exactly the same step again and it will be done. If not, do something else.", evenSensitive: true)
         }
         if step.kind == .sensitive && (step.key.isEmpty || KeyPress.parse(step.key) == nil) {
@@ -8520,6 +8596,9 @@ struct GuideStep {
     var options: [String] = []   // 问你的一步：点一下就能回答的几个选项
     var key = ""              // 按键这一步：哪个键（Return、Shift+Tab、Cmd+S）
     var expect = ""           // AI 说做完这一步屏幕上应该看到什么：下次看屏幕时写进 history，好对一对
+    /// 这一步会不会发给别人：nil 是 AI 没说，"no" 是不会，别的是它从你的话里抄出来的那几个字（见 checkSending）
+    var sends: String?
+    var focus: ScreenItem?    // 按键这一步：光标在哪个框里
     var item: ScreenItem?     // AI 指的是单子里的哪一项：有辅助功能元素的按它本身做（不靠位置再找一遍）
     var invalidTargetID = false // an explicit unresolved ID must not silently become a guessed Keynote coordinate
     var cadObservation: CADObservation?
@@ -8577,6 +8656,7 @@ struct GuideStep {
         contains(text, Asked.words.isEmpty ? riskyWords : riskyWords.filter { !Asked.words.contains($0) })
     }
     /// 本来不自动按、因为你说了才按的
+    static func named(_ text: String, _ words: [String]) -> Bool { contains(text, words) }
     static func saidNo(_ text: String) -> Bool { contains(text, Array(Asked.noWords)) }
     /// 你的话里明说了的那一类
     static func namedByUser(_ text: String) -> Bool { contains(text, Array(Asked.words)) }
@@ -8658,7 +8738,8 @@ extension ScreenGuide {
         let g = ScreenGuide.shared
         g.start()
         if !liveFiles.isEmpty { g.addFiles(liveFiles) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { g.ask(question) }
+        // --spoken：当成是听来的
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { g.ask(question); if CommandLine.arguments.contains("--spoken") { g.bySpeech = true } }
     }
     /// 测试用：做过的步骤（history）、这次写出来的文件
     var historyForTest: [String] { history }
@@ -9128,6 +9209,55 @@ extension ScreenGuide {
             g.hotKeyDown(); await wait(0.1); g.hotKeyUp()
             await wait(0.3)
             check("10 tapping ⌃⌥G before speaking closes", !g.active && !VoiceInput.fakeMicOn, state)
+
+            // 打开 App 自己摆出来的：不听；叫它才听（0.19.26）
+            VoiceInput.fakeSpeech = sentence
+            g.end()
+            g.openedFromOutside()
+            g.panel.attachFieldForTest()
+            await wait(1.6)
+            let quietOpen = g.active && !g.talk.on && !VoiceInput.fakeMicOn && asked.count == n + 1 && g.panel.stateLine.contains("现在没在听")
+            check("opening the app: panel shown, not listening, nothing asked", quietOpen, state)
+            g.hotKeyDown(); await wait(0.1); g.hotKeyUp()
+            await wait(0.6)
+            check("then calling it once starts listening (does not close it)", g.active && g.talk.on, state)
+            await wait(0.6)
+            g.end()
+            g.openedFromOutside(); await wait(0.3)
+            g.micTapped(); await wait(0.5)
+            check("then clicking the microphone starts listening", g.active && g.talk.on, state)
+            g.end()
+            g.openedFromOutside(); await wait(0.3)
+            g.start(); await wait(0.6)
+            check("then calling it from the menu starts listening", g.active && g.talk.on, state)
+            g.end()
+            g.openedFromOutside(); await wait(0.3)
+            g.openedFromOutside(); await wait(0.6)
+            check("opening the app twice still does not listen", g.active && !g.talk.on, state)
+            g.end()
+
+            // 发给别人的：原话里叫它发才发
+            typealias S = Sending
+            func send(_ quote: String?, _ said: String, typed: String = "", looks: Bool = true, before: Bool = false) -> S {
+                Asked.sending(quote, looks: looks, said: [said], typed: typed.isEmpty ? [] : [typed], askedBefore: before)
+            }
+            let chat = "我这里没有，没事，我找不到你"
+            check("send: overheard words are never sent", send(nil, chat, typed: chat) == .askedAgain && send(nil, chat, typed: chat, before: true) == .yours
+                  && send("我找不到你", chat, typed: chat) == .askedAgain && send("我找不到你", chat, typed: chat, before: true) == .yours
+                  && send("", chat, typed: chat, looks: false, before: true) == .yours, "")
+            check("send: asked for in the user's words, any language, no word list", send("告诉小王", "告诉小王我晚点到", typed: "我晚点到") == .fine
+                  && send("跟客户说一声", "跟客户说一声，货明天到", typed: "货明天到") == .fine
+                  && send("田中さんに伝えて", "田中さんに伝えて、少し遅れます", typed: "少し遅れます") == .fine
+                  && send("let Anna know", "Let Anna know I'm running late", typed: "I'm running late") == .fine
+                  && send("บอกสมชาย", "บอกสมชายว่าจะไปสาย", typed: "จะไปสาย") == .fine
+                  && send("Dile a Marta", "dile a Marta que llego tarde", typed: "Llego tarde") == .fine, "")
+            check("send: words the user never said do not count", send("发送给客户", "把价格改成 30", before: true) == .yours && send("send it", "Write a draft reply", before: true) == .yours, "")
+            check("send: a plain no wins", send("回复客户", "写好回复客户的话，但是不要发送") == .yours && send(nil, "don't send it yet", before: true) == .yours, "")
+            check("send: new line, search, ordinary clicks are not held back", send("no", "搜一下天气", looks: false) == .fine && send(nil, "搜一下天气", looks: false) == .fine
+                  && send("no", "写两行字") == .askedAgain && send("no", "写两行字", before: true) == .fine, "")
+            check("send: the button name is only a reminder", Asked.namesSending("发送") && Asked.namesSending("Send") && !Asked.namesSending("提交") && !Asked.namesSending("保存"), "")
+            let line = LiveSteps.expand(#"{"kind":"key","text":"Return","sends":"告诉小王","say":"发出去"}"#), off = LiveSteps.expand(#"{"kind":"key","text":"Return","sends":false}"#)
+            check("send: the field reaches the step", line?["sends"] as? String == "告诉小王" && off?["sends"] as? String == "no", "")
 
             await open(sentence)
             g.hotKeyDown(); await wait(0.5)
@@ -9936,7 +10066,7 @@ extension ScreenGuide {
             g.panel.pickModeForTest(.goal)
             check("点「帮我做」：换成帮我做，灰字说先列计划、点「开始做」、最后给改动清单（和 Windows 一样）",
                   mode == .goal && g.panel.modeShown == .goal && GuidePanel.modeTitle(.goal) == "帮我做"
-                  && g.panel.modeHintText == "说一句要做什么：小飞直接开始，在后台一口气做完，最后给你一张改动清单。发送、删除、安装都直接做；付款、密码你自己来。",
+                  && g.panel.modeHintText == "说一句要做什么：小飞直接开始，在后台一口气做完，最后给你一张改动清单。你说了要发才发；删除、安装直接做；付款、密码你自己来。",
                   "\(mode) \(g.panel.modeHintText)")
             g.panel.pickModeForTest(.point)
             check("点「指给我看」", mode == .point && g.panel.modeHintText.hasPrefix("圈出来给你看"), g.panel.modeHintText)

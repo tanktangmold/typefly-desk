@@ -806,8 +806,8 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
             how = String(localized: "说一句要做什么：小飞直接开始，在后台一口气做完，最后给你一张改动清单。")
             short = String(localized: "说一句，一口气做完。")
         }
-        modeLong = how + (m == .goal ? String(localized: "发送、删除、安装都直接做；付款、密码你自己来。") : String(localized: "发送、付款、删除留给你自己按。"))
-        modeHint.stringValue = short + (m == .goal ? String(localized: "发送、删除、安装都直接做；付款、密码你自己来。") : String(localized: "发送、付款、删除留给你按。"))
+        modeLong = how + (m == .goal ? String(localized: "你说了要发才发；删除、安装直接做；付款、密码你自己来。") : String(localized: "发送、付款、删除留给你自己按。"))
+        modeHint.stringValue = short + (m == .goal ? String(localized: "你说了要发才发；删除、安装直接做；付款、密码你自己来。") : String(localized: "发送、付款、删除留给你按。"))
         modeHint.toolTip = modeLong
         for b in modeButtons { b.toolTip = b.tag == m.rawValue ? modeLong : nil }
         if isVisible { relayout() }
@@ -888,7 +888,7 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
         setFieldPrompt(nil)
         // 最下面一行只写「双击 Control 开关 · 第二下按住说话 · Esc 结束 · 截图只发给你设好的 AI，不保存 · 版本」，全文在提示里
         privacyText = (ScreenGuide.autoVoice
-            ? String(localized: "打开就在听：直接说，说完一停就去做，不用按回车；做的时候也在听，可以插话，说「停」「继续」「结束」也行。也可以打字（一打字就不听了，也不出声）。说的话只在这台 Mac 上转成文字。要看下一步时才截一张当前屏幕，和问题一起交给你设好的 AI 服务，不保存。")
+            ? String(localized: "双击 Control 叫出来就在听：直接说，说完一停就去做，不用按回车；做的时候也在听，可以插话，说「停」「继续」「结束」也行。也可以打字（一打字就不听了，也不出声）。说的话只在这台 Mac 上转成文字。要看下一步时才截一张当前屏幕，和问题一起交给你设好的 AI 服务，不保存。")
             : String(localized: "打字按回车，或者双击 Control、第二下按住不放说，松开就问（说的话只在这台 Mac 上转成文字）。要看下一步时才截一张当前屏幕，和问题一起交给你设好的 AI 服务，不保存。"))
             + "\n" + Self.versionLine
         updateKeyHint()
@@ -1612,6 +1612,8 @@ final class GuidePanel: NSPanel, NSTextFieldDelegate {
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// ⌃⌥G（问过问题以后）：开着的收成小条，收着的（小条、隐藏）放下来
+    /// 又打开了一次 App：收着的放下来，摆着的拿到前面
+    func bringUp() { if collapsed || !isVisible { expand(byUser: true) } else { orderFrontRegardless() } }
     func toggleNotch() {
         if collapsed || !isVisible { expand(byUser: true) } else { collapse() }
     }

@@ -77,7 +77,7 @@ enum Asked {
     static var no: [Group] = [] { didSet { noWords = Set(no.flatMap(\.buttons)) } }
     private(set) static var noWords: Set<String> = []
 
-    /// 「帮我做」全部放开：发送、删除、安装、退出、允许……AI 按你的目标自己判断，不停下来。
+    /// 「帮我做」全部放开：删除、安装、退出、允许……AI 按你的目标自己判断，不停下来（发给别人的另算，见 sending）。
     /// 目标里没明说的，第一次先问 AI 一句「真的需要吗」，它说需要就做。只有 hardWords（花钱、抹掉磁盘）和密码照旧是你自己来
     static var full = false
     static var doubted: Set<String> = []
@@ -89,7 +89,7 @@ enum Asked {
         (now, no) = read(goal)
         doubted = []
     }
-    static func reset() { now = []; no = []; full = false; doubted = []; source = nil }
+    static func reset() { said = []; now = []; no = []; full = false; doubted = []; source = nil }
 
     static let hardWords = [
         "付款", "支付", "购买", "下单", "确认订单", "立即订阅", "确认订阅", "抹掉", "抹除", "格式化", "清空废纸篓", "清倒废纸篓",
@@ -108,6 +108,38 @@ enum Asked {
     /// 只是去看一眼的：「支付设置」「购买记录」
     static let justLooking = ["设置", "記錄", "记录", "历史", "歷史", "方式", "管理", "明细", "说明", "详情", "設定", "履歴", "方法", "一覧",
                               "settings", "history", "method", "details", "options", "manage", "records"]
+
+    // MARK: 发给别人的（见 ScreenGuide.checkSending）
+
+    /// 你自己说的、打的话（不算 AI 列的计划、网页上的字）：第一句，后来补充的，回答它的
+    static var said: [String] = []
+
+    /// 只比字：不管空格、标点、大小写、全角半角
+    static func plain(_ t: String) -> String {
+        String((t.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? t).lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
+    }
+
+    /// 名字就是「发出去」的按钮。只是多一道提醒：AI 没说会发时，先问它一次。「提交」不在内（多半是表单）
+    static func namesSending(_ name: String) -> Bool {
+        GuideStep.named(name, groups[0].buttons.filter { !["提交", "submit"].contains($0) })
+    }
+
+    /// quote：AI 说的（nil 没说；"no" 不会发；别的是它抄的你的话）。looks：样子像在发。typed：这个任务里打进框里的字
+    static func sending(_ quote: String?, looks: Bool, said: [String], typed: [String], askedBefore: Bool) -> ScreenGuide.Sending {
+        let mine = said.map(read), refused = mine.contains { $0.no.contains { $0.name.hasPrefix("send") } }
+        guard let quote, quote.lowercased() != "no" else {
+            if !looks { return .fine }
+            if refused { return .yours }
+            if mine.contains(where: { $0.yes.contains { $0.name.hasPrefix("send") } }) { return .fine }
+            if !askedBefore { return .askedAgain }
+            return quote == nil ? .yours : .fine
+        }
+        if refused { return .yours }
+        let q = plain(quote)
+        // 抄的要真是你说过的，而且不是要发的内容里的一段
+        if !q.isEmpty, said.contains(where: { plain($0).contains(q) }), !typed.contains(where: { plain($0).contains(q) }) { return .fine }
+        return askedBefore ? .yours : .askedAgain
+    }
 
     static func has(_ name: String) -> Bool { now.contains { $0.name.hasPrefix(name) } }
 

@@ -37,7 +37,7 @@ OpenAI 的 Skydive 让「实时操作电脑」火了。小飞把其中「反应�
 | 单词记忆 | **144 个词，3 条命都在** |
 | 数字记忆 | **22 位，没有错** |
 
-看和点全部走小飞自己的 MCP 接口，你接上的任何 AI 都能这样用。这些成绩说明它看得快、点得快，不代表 AI 模型有多聪明：规则是我们事先写好的。[做法和细节（英文）](BENCHMARK.md#human-benchmark)。小飞是独立项目，和 OpenAI、Freefall、Human Benchmark 都没有关系。新规则要 Mac 0.19.25，下一次发布之前需要自己从源码编译。
+看和点全部走小飞自己的 MCP 接口，你接上的任何 AI 都能这样用。这些成绩说明它看得快、点得快，不代表 AI 模型有多聪明：规则是我们事先写好的。[做法和细节（英文）](BENCHMARK.md#human-benchmark)。小飞是独立项目，和 OpenAI、Freefall、Human Benchmark 都没有关系。新规则要 Mac 0.19.25 或更新的版本，下一次发布之前需要自己从源码编译。
 <!-- /human-benchmark -->
 
 ## 它替你解决什么
@@ -104,7 +104,7 @@ qwen mcp add typefly-desk "/Applications/Typefly Desk.app/Contents/MacOS/Typefly
 | | Mac | Windows |
 |---|---|---|
 | 现在能下载的 | 0.19.21 | 0.10.0（另有 0.11.0 RC1 未签名测试版） |
-| 这份源码 | 0.19.25 | 0.10.0 |
+| 这份源码 | 0.19.26 | 0.10.0 |
 | 让 Claude / ChatGPT / Gemini 操作电脑（MCP） | ✓ | ✓ |
 | 长任务：先读完、拆清单、一条条做、能接着做 | ✓ | ✓ |
 | 说话提问（本机识别） | ✓ | ✓ |

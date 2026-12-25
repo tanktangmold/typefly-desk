@@ -859,6 +859,31 @@ struct ItemNumbers {
         for i in [4, 2, 6] { show([i: 1], for: 0.3); show([:], for: 0.2) }
         show([:], for: 1.2)
         c("还在褪色的时候开始记：下一次照样一块不漏、不多", order() == [[4], [2], [6]])
+        // 不管怎么个亮法：颜色不变，只是多一圈边、长大一圈、缩小一圈、冒出一个图标（一直在跳的数字不算）
+        let ways: [(String, (CGRect, Int, Int) -> Bool?)] = [
+            ("外面多一圈边", { r, x, y in r.insetBy(dx: -5, dy: -5).contains(CGPoint(x: x, y: y)) && !r.contains(CGPoint(x: x, y: y)) ? true : nil }),
+            ("长大一圈", { r, x, y in r.insetBy(dx: -4, dy: -4).contains(CGPoint(x: x, y: y)) ? false : nil }),
+            ("缩小一圈", { r, x, y in r.contains(CGPoint(x: x, y: y)) && !r.insetBy(dx: 5, dy: 5).contains(CGPoint(x: x, y: y)) ? nil : r.contains(CGPoint(x: x, y: y)) ? false : nil }),
+            ("冒出一个叉", { r, x, y in let a = Double(x) - r.midX, b = Double(y) - r.midY; return r.contains(CGPoint(x: x, y: y)) ? max(abs(a), abs(b)) < 15 && min(abs(a - b), abs(a + b)) < 5 : nil }),
+        ]
+        for (name, look) in ways {
+            log = LightLog(); t = 0
+            let want = [4, 1, 1, 8, 3]
+            for f in 0..<Int(60 * (0.4 + Double(want.count) * 0.55 + 1.6)) {
+                let a = t - 0.4, k = Int(floor(a / 0.55)), on = a >= 0 && k < want.count && a - Double(k) * 0.55 < 0.32 ? want[k] : -1
+                var px = [UInt32](repeating: 0xff2b87d1, count: w * h)
+                for i in 0..<9 { let r = tile(i), b = r.insetBy(dx: -6, dy: -6)
+                    for y in Int(b.minY)..<Int(b.maxY) { for x in Int(b.minX)..<Int(b.maxX) {
+                        let ink = i == on ? look(r, x, y) : r.contains(CGPoint(x: x, y: y)) ? false : nil
+                        if let ink { px[y * w + x] = ink ? 0xffffffff : 0xff7a2a55 }
+                    } } }
+                // 右上角的数字：每半秒换一次
+                for y in 24..<44 { for x in 250..<264 where (f / 30) % 2 == 0 ? x < 254 || y < 28 : x > 259 || y > 39 { px[y * w + x] = 0xffffffff } }
+                px.withUnsafeBytes { log.see($0.baseAddress!, width: w, height: h, stride: w * 4, at: t) }
+                t += 1.0 / 60
+            }
+            c("亮法：\(name)，顺序对", order() == want.map { [$0] } && log.over(at: t))
+        }
         c("规则：lights 只配 repeat", ReflexCue(["when": "lights", "do": "repeat"])?.object["do"] as? String == "repeat"
             && ReflexCue(["when": "lights", "do": "click it"]) == nil && ReflexCue(["when": "#ff0000", "do": "repeat"]) == nil)
     }

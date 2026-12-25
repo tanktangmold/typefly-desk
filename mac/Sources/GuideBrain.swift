@@ -644,15 +644,16 @@ enum GuideBrain {
         step.item = item
         step.invalidTargetID = id >= 0 && item == nil
         step.expect = String(text("expect").prefix(200))
+        step.sends = (obj["sends"] as? String).map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)) }
         if let pr = obj["progress"] as? Int, pr >= 0 { step.progress = min(100, pr) }
         // 长任务（0.18.0）：AI 第一眼说要先读完一大段字
         step.longTask = text("kind").lowercased() == "long_task"
-        // 按键：只认那几个键；⌘Q ⌘W 这类、写消息的框里的回车（就是发送）交给你自己按
+        // 按键：只认那几个键；⌘Q ⌘W 这类交给你自己按；会把东西发出去的回车在 checkSending 里看
         if kind == .key {
             let focused = item ?? items.first { $0.state.contains("focused") }
+            step.focus = focused
             if let spec = KeyPress.parse(text("text")) {
                 step.key = spec.name
-                if spec.name == "Return" && KeyPress.returnSends(app: app, item: focused) && !Asked.has("send") && (!Asked.full || Asked.no.contains { $0.name.hasPrefix("send") }) { step.kind = .sensitive }
             } else {
                 step.key = String(text("text").prefix(30))
                 step.kind = step.key.isEmpty ? nil : .sensitive

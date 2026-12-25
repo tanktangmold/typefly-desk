@@ -743,7 +743,7 @@ extension AX {
         let n = hands.now, secs = CACurrentMediaTime() - t0
         guideLog.notice("cues: \(rules.cues.count) rules, \(String(format: "%.1f", secs), privacy: .public) s, \(n.frames) frames, seen \(n.sightings), acted \(n.acted.map(String.init).joined(separator: "/"), privacy: .public), \(why, privacy: .public)")
         var s = String(format: "the Mac watched by itself for %.0f s: ", secs) + zip(rules.cues, n.acted).map { "\($0.object["when"] as? String ?? "") → \($1)×" }.joined(separator: ", ")
-        if n.refused > 0 { s += "; \(n.refused) clicks left alone (links, labelled buttons, or not delivered; name those by their words or ids)" }
+        if n.refused > 0 { s += "; \(n.refused) clicks left alone (links, labelled buttons, or not delivered because another window covers them; name those by their words or ids)" }
         return (n.acted.reduce(0, +) > 0 || why.hasPrefix("\""), s + "; it stopped because \(why)")
     }
 }

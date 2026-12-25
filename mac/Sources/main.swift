@@ -1152,7 +1152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 // 第一次用：先接上 AI
                 if DeskModel.shared.stepsLeft > 0 { DeskSettings.shared.show(page: .start) }
-                else if !ScreenGuide.shared.active { ScreenGuide.shared.start() }
+                else if !ScreenGuide.shared.active { ScreenGuide.shared.openedFromOutside() }
             }
         }
     }
@@ -1160,13 +1160,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "typefly-guide" {
             // typefly-guide://settings 打开设置窗口
-            if url.host == "close" { ScreenGuide.shared.end() } else if url.host == "settings" { DeskSettings.shared.show() } else { ScreenGuide.shared.start() }
+            if url.host == "close" { ScreenGuide.shared.end() } else if url.host == "settings" { DeskSettings.shared.show() } else { ScreenGuide.shared.openedFromOutside() }
         }
     }
 
-    /// 已经在运行，又在访达里双击：弹出提问框
+    /// 已经在运行，又在访达里双击：弹出提问框（不开麦克风；正在做事的不打断）
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        ScreenGuide.shared.start()
+        ScreenGuide.shared.openedFromOutside()
         return false
     }
 }

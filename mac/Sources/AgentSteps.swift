@@ -119,10 +119,12 @@ enum KeyPress {
                                        "メッセージ", "コメント", "返信", "チャット", "message", "comment", "reply", "chat", "write a", "send a"]
 
     /// 这个回车会不会把东西发出去：聊天 App 里、写消息的框（多行的框、名字像「消息」「回复」的框）里按回车就是发送
-    static func returnSends(app: String, item: ScreenItem?) -> Bool {
+    /// saidNo：AI 看着画面说不会发的，只有一行的框（多半是搜索）就信它，不看名字
+    static func returnSends(app: String, item: ScreenItem?, saidNo: Bool = false) -> Bool {
         if chatApps.contains(where: { app.localizedCaseInsensitiveContains($0) }) { return true }
         guard let item else { return false }
         if item.kind == "text area" { return true }
+        if saidNo { return false }
         let words = (item.name + " " + item.label).lowercased()
         return messageWords.contains { words.contains($0.lowercased()) }
     }

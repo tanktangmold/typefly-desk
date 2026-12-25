@@ -146,6 +146,7 @@ struct ShortPass {
         guard let k=o["kind"] as? String, k=="type" || k=="change",
               let id=(o["target_id"] as? NSNumber)?.intValue,id>=0,
               o["done"] as? Bool != true else {return false}
-        return true
+        // 会发给别人的一步要看着当时的画面做，不排在后面
+        return (o["sends"] as? String).map { $0.lowercased() == "no" } ?? true
     }
 }
