@@ -104,7 +104,7 @@ qwen mcp add typefly-desk "/Applications/Typefly Desk.app/Contents/MacOS/Typefly
 
 | | Mac | Windows |
 |---|---|---|
-| 现在能下载的 | 0.19.26 | 0.10.0（另有 0.11.0 RC1 未签名测试版） |
+| 现在能下载的 | 0.19.27 | 0.10.0（另有 0.11.0 RC1 未签名测试版） |
 | 这份源码 | 0.19.27 | 0.10.0 |
 | 让 Claude / ChatGPT / Gemini 操作电脑（MCP） | ✓ | ✓ |
 | 长任务：先读完、拆清单、一条条做、能接着做 | ✓ | ✓ |

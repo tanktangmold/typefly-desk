@@ -116,7 +116,7 @@ The `--mcp` command only relays to the running Typefly Desk, so macOS permission
 
 | | macOS | Windows |
 |---|---|---|
-| Latest download | 0.19.26 | 0.10.0 (0.11.0 RC1 as an unsigned preview) |
+| Latest download | 0.19.27 | 0.10.0 (0.11.0 RC1 as an unsigned preview) |
 | This source | 0.19.27 | 0.10.0 |
 | Lets Claude / ChatGPT / Gemini work the computer (MCP) | ✓ | ✓ |
 | Long tasks: read first, checklist, item by item, resume | ✓ | ✓ |
