@@ -194,6 +194,7 @@ enum KeyboardApp {
     @Published var bad = false
     @Published var working = false
     @Published var wake = WakeWord.on { didSet { if wake != oldValue { WakeWord.on = wake } } }
+    @Published var bigNote = BigNote.on { didSet { if bigNote != oldValue { BigNote.on = bigNote } } }
     @Published var speaks = Speaker.on { didSet { if speaks != oldValue { Speaker.on = speaks } } }
     /// 声音变了（选了、下载了新的）：菜单重画
     @Published var voices = 0
@@ -268,6 +269,7 @@ enum KeyboardApp {
         connected = ChatGPTAuth.isConnected
         wake = WakeWord.on
         speaks = Speaker.on
+        bigNote = BigNote.on
         Voices.reload()
         voices += 1
         atLogin = SMAppService.mainApp.status == .enabled
@@ -605,6 +607,11 @@ struct DeskSettingsView: View {
             Section {
                 Toggle("登录时打开", isOn: Binding(get: { m.atLogin }, set: { m.login($0) }))
                 LabeledContent("版本") { Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") }
+            }
+            Section {
+                Toggle("做完后在屏幕上用大字提醒", isOn: $m.bigNote)
+            } footer: {
+                Text("弹出透明底的大字：要做的事、结果、还要你做什么。点一下就去处理那件事。")
             }
             Section {
                 Toggle("在支持的建模页面自动选择鼠标并拖放", isOn: $cadAutomaticPointer)

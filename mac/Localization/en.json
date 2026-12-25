@@ -900,5 +900,17 @@
  "现在没在听。要说话就双击 Control 或点麦克风，也可以直接打字。": "Not listening yet. Double-press Control or click the microphone to talk, or just type.",
  "我听到「%@」。要我做什么？": "I heard “%@”. What would you like me to do?",
  "把这句话打进框里": "Type this into the field",
- "不用了": "Never mind"
+ "不用了": "Never mind",
+ "做完后在屏幕上用大字提醒": "Show a big note on screen when done",
+ "看一眼结果；没做完的，直接告诉小飞接着做。": "Check the result. If something is missing, just tell Typefly to go on.",
+ "结果": "Result",
+ "要你做的": "What you need to do",
+ "要你动手": "Your turn",
+ "要你回答": "One question for you",
+ "停下来了": "Stopped",
+ "在提问框里点「继续做」，或者换个说法告诉小飞。": "Click “Keep Going” in the Typefly panel, or tell Typefly another way to do it.",
+ "弹出透明底的大字：要做的事、结果、还要你做什么。点一下就去处理那件事。": "A see-through note with large text shows the task, the result, and what is left for you. Click it to go to the task.",
+ "点一下去处理": "Click to open the task",
+ "字写好了，还没有发出去。": "The text is written but not sent yet.",
+ "已经做好的": "Done so far"
 }

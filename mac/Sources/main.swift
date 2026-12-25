@@ -51,6 +51,13 @@ func runDevLoop() -> Never {
     exit(0)
 }
 
+// 开发用：--bignote-test 文件夹 —— 黑底白字的大字画成图（各种语言、长短、浅色深色桌面），算位置；--bignote-test 文件夹 show：真的在屏幕上摆 6 秒
+if let i = CommandLine.arguments.firstIndex(of: "--bignote-test"), i + 1 < CommandLine.arguments.count {
+    let a = CommandLine.arguments
+    Task { @MainActor in exit(await BigNoteTest.run(dir: a[i + 1], show: a.last == "show") ? 0 : 1) }
+    runDevLoop()
+}
+
 /// Native task report UI verification: no microphone, account, network or real edits.
 if let i = CommandLine.arguments.firstIndex(of: "--task-report-test") {
     let path = i + 1 < CommandLine.arguments.count ? CommandLine.arguments[i + 1] : nil

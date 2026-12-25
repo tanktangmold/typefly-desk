@@ -142,6 +142,8 @@ final class ScreenGuide: NSObject {
     private var goal = ""
     /// 这个任务里它往框里打过的字、最后打在哪个框里（见 checkSending）
     private var typedHere: [String] = []
+    /// 字写在框里了，发不发留给你（大字里写明还没发）
+    private var sendingHeld = false
     private var lastTypedItem: ScreenItem?
     /// 放进来的文件（📎、拖到面板上的；最多 5 个）：向导开着就一直在（接着问也用），关掉向导才清掉（和 Windows 0.7 一样）
     private var files: [AttachedFile] = []
@@ -1369,6 +1371,7 @@ final class ScreenGuide: NSObject {
 
     /// 关掉向导：提问框、小条都收走
     func end() {
+        MainActor.assumeIsolated { BigNote.shared.hide() }
         localInference?.cancel()
         localPage = nil
         commandStart = nil
@@ -1918,6 +1921,7 @@ final class ScreenGuide: NSObject {
 
     private var fromHistoryName = false
     private func ask(_ text: String) {
+        MainActor.assumeIsolated { BigNote.shared.hide() }
         pendingCAD=nil
         let submitted = ProcessInfo.processInfo.systemUptime
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2745,12 +2749,14 @@ final class ScreenGuide: NSObject {
         guideLog.notice("shown: a question for the user")
         panel.showQuestion(number: number, question: step.say, options: step.options)
         panel.focusField()
+        bigWaiting(Self.reportLabel("要你回答"), step.say)
         if let a = Self.autoAnswers { later(1.0) { [weak self] in self?.autoAnswer(a) }; return }
         listenForAnswer()
     }
 
     private func answerQuestion(_ answer: String) {
         guard let q = asking else { return }
+        MainActor.assumeIsolated { BigNote.shared.hide() }
         unpause()
         asking = nil
         guideLog.notice("answered the guide's question: \(answer.count) chars")
@@ -2770,7 +2776,7 @@ final class ScreenGuide: NSObject {
 
     /// 等你回答的时候也在听：直接说就行（开发用的命令里不开麦克风；自测用的是假的麦克风）
     private func listenForAnswer() {
-        guard Self.autoVoice, ScreenShot.onlyWindow == nil || VoiceInput.fakeSpeech != nil else { return }
+        guard Self.autoVoice, !openedByItself, ScreenShot.onlyWindow == nil || VoiceInput.fakeSpeech != nil else { return }
         autoListenTask?.cancel()
         // 本来就在听着：马上写「在听…」
         if talk.on { startTalking(wanted: false); return }
@@ -2807,7 +2813,69 @@ final class ScreenGuide: NSObject {
         case .partial: text = s.isEmpty ? reportLabel("未确认全部完成。") : reportLabel("未确认全部完成。%@", s)
         case .stopped: text = s.isEmpty ? reportLabel("已停止。已发生的改动不会撤销。") : reportLabel("已停止。%@", s)
         }
-        return TaskReport(outcome: outcome, text: text)
+        return TaskReport(outcome: outcome, text: text, detail: s)
+    }
+
+    // MARK: 做完了弹出来的大字（BigNote）
+
+    /// 这个任务里它动过手（只是回答一句话、只指给你看的不算：答案在提问框里）
+    private var didThings: Bool { Self.autoWanted && !doneSays.isEmpty }
+
+    /// 做完了（检查过以后）：要做的事、结果、还要你做什么
+    private func bigResult(_ report: TaskReport) {
+        guard Self.autoWanted, !doneSays.isEmpty || report.outcome == .partial else { return }
+        var w = BigNote.Words()
+        switch report.outcome {
+        case .complete: w.title = Self.reportLabel("做完了 ✓")
+        case .partial:
+            w.title = Self.reportLabel("还没做完")
+            w.todo = Self.reportLabel("看一眼结果；没做完的，直接告诉小飞接着做。")
+        case .answer: w.title = Self.reportLabel("任务结果")
+        case .stopped: return   // 你自己点的结束：你就在电脑前
+        }
+        w.result = report.detail.isEmpty ? (doneSays.last ?? "") : report.detail
+        bigNote(w)
+    }
+
+    /// 做到一半停下来，等你动手或者回答
+    private func bigWaiting(_ title: String, _ todo: String, why: String = "") {
+        guard didThings, !finished, !todo.isEmpty else { return }
+        var w = BigNote.Words()
+        w.title = title
+        w.result = !why.isEmpty ? why : sendingHeld ? Self.reportLabel("字写好了，还没有发出去。") : doneSays.last ?? ""
+        w.resultLabel = why.isEmpty ? Self.reportLabel("已经做好的") : ""
+        w.todo = todo
+        bigNote(w)
+    }
+
+    private func bigNote(_ words: BigNote.Words) {
+        var w = words
+        func one(_ s: String) -> String { TaskReport.concise(s) }
+        w.goal = one(goalShown)
+        w.result = one(w.result)
+        w.todo = one(w.todo)
+        w.goalLabel = Self.reportLabel("要做的事")
+        if w.resultLabel.isEmpty { w.resultLabel = Self.reportLabel("结果") }
+        w.todoLabel = Self.reportLabel("要你做的")
+        w.hint = Self.reportLabel("点一下去处理")
+        let target = current == nil ? nil : pointing
+        let on = target.flatMap { t in NSScreen.screens.first { $0.frame.intersects(t) } } ?? Self.mouseScreen()
+        guideLog.notice("big note: result \(w.result.count) chars, to do \(w.todo.count) chars")
+        MainActor.assumeIsolated {
+            BigNote.shared.onOpen = { [weak self] in self?.openFromNote() }
+            BigNote.shared.show(w, on: on, avoiding: [target, panel.isVisible ? panel.frame : nil].compactMap { $0 })
+        }
+    }
+
+    /// 你点了大字：把那件事的窗口拿到前面、提问框放下来，接着处理
+    private func openFromNote() {
+        if ScreenShot.onlyWindow == nil, let w = taskWindow, let app = NSRunningApplication(processIdentifier: w.pid), !app.isTerminated {
+            if app.isHidden { app.unhide() }
+            NSApp.yieldActivation(to: app)
+            app.activate(options: [])
+            Task { await AX.run { LongPages.raise(w) } }
+        }
+        panel.bringUp()
     }
 
     private func speakReport(_ report: TaskReport, enabled: Bool? = nil) {
@@ -2945,6 +3013,7 @@ final class ScreenGuide: NSObject {
         if !checkingScore, let report = resultReport, !reportRendered {
             reportRendered = true
             speakReport(report)
+            bigResult(report)
         }
     }
 
@@ -3280,6 +3349,7 @@ final class ScreenGuide: NSObject {
     }
 
     private func lookAgain() {
+        MainActor.assumeIsolated { BigNote.shared.hide() }
         guard active, !goal.isEmpty, !ending else { return }
         if paused { showPaused(); return }
         if let w=localFontWindow {answerFont(w);return}
@@ -4026,6 +4096,7 @@ final class ScreenGuide: NSObject {
         let sending = checkSending(step)
         if sending == .askedAgain { return }
         if sending == .yours { step.kind = .sensitive }
+        sendingHeld = sending == .yours && !typedHere.isEmpty
         current = step
         buddy.state = .idle
         let number = step.scroll == nil ? stepNumber : 0     // 滚动不编号
@@ -4379,6 +4450,7 @@ final class ScreenGuide: NSObject {
         }
         panel.showStep(number: number, say: step.say, done: false, openURL: step.openURL,
                        pointing: step.target != nil, note: join(extra, awayNote()), yours: yours)
+        if yours { bigWaiting(Self.reportLabel("要你动手"), step.say) }
     }
 
     /// 不自动做了：圈回去，等你自己来
@@ -4392,6 +4464,7 @@ final class ScreenGuide: NSObject {
         drawPoint()
         panel.showStep(number: number, say: step.say, done: Self.autoWanted ? false : step.done, openURL: nil, pointing: true,
                        note: join(note, awayNote()), yours: Self.autoWanted)
+        if Self.autoWanted { bigWaiting(Self.reportLabel("要你动手"), step.say) }
     }
 
     /// 这一步点的东西看得见：右上角的图标、程序坞、弹出来的面板，或者任务窗口没被挡住
@@ -6541,6 +6614,7 @@ final class ScreenGuide: NSObject {
         resumeFromFile = false
         guideLog.notice("task stopped at step \(self.totalSteps)\(impossible ? " (looks impossible)" : "", privacy: .public): saved, waiting for Go on")
         panel.showCheckpoint(Self.stoppedText(p, fromFile: false), stuck: !impossible)
+        bigWaiting(Self.reportLabel("停下来了"), Self.reportLabel("在提问框里点「继续做」，或者换个说法告诉小飞。"), why: reason)
         Self.onStoppedForTest?()
     }
 
@@ -6952,6 +7026,7 @@ final class ScreenGuide: NSObject {
         ])
         if panel.collapsed { panel.expand(byUser: false) }
         guideLog.notice("long task: item \(l.current + 1) stuck, the other items wait")
+        bigWaiting(Self.reportLabel("停下来了"), Self.reportLabel("在提问框里点「继续做」，或者换个说法告诉小飞。"), why: reason)
         Self.onStoppedForTest?()
     }
 
@@ -9253,6 +9328,11 @@ extension ScreenGuide {
                   && send("Dile a Marta", "dile a Marta que llego tarde", typed: "Llego tarde") == .fine, "")
             check("send: words the user never said do not count", send("发送给客户", "把价格改成 30", before: true) == .yours && send("send it", "Write a draft reply", before: true) == .yours, "")
             check("send: a plain no wins", send("回复客户", "写好回复客户的话，但是不要发送") == .yours && send(nil, "don't send it yet", before: true) == .yours, "")
+            check("send: 'write a reply' is not 'send it'; a reminder is not a no; the later word wins",
+                  send(nil, "帮我写个回复") == .askedAgain && send(nil, "帮我写个回复", before: true) == .yours
+                  && send("发给他", "别忘了发给他") == .fine && send("发给他", "不好意思，发给他") == .fine && send("send it", "Don't forget to send it") == .fine
+                  && Asked.sending("发给他吧", looks: true, said: ["写好回复，先别发送", "发给他吧"], typed: [], askedBefore: false) == .fine
+                  && Asked.sending("发给他", looks: true, said: ["写好发给他", "等等，先别发送"], typed: [], askedBefore: false) == .yours, "")
             check("send: new line, search, ordinary clicks are not held back", send("no", "搜一下天气", looks: false) == .fine && send(nil, "搜一下天气", looks: false) == .fine
                   && send("no", "写两行字") == .askedAgain && send("no", "写两行字", before: true) == .fine, "")
             check("send: the button name is only a reminder", Asked.namesSending("发送") && Asked.namesSending("Send") && !Asked.namesSending("提交") && !Asked.namesSending("保存"), "")
@@ -14359,6 +14439,8 @@ extension ScreenGuide {
         PanelPrefs.testStore = [:]
         Speaker.silentForTest = true
         Speaker.enabledForTest = true
+        BigNote.invisibleForTest = true
+        BigNote.onForTest = true
         defer {
             g.end()
             window.orderOut(nil)
@@ -14425,9 +14507,14 @@ extension ScreenGuide {
         let completed = Self.taskReport(.complete, "Blue was applied.").text
         check(audited && g.panel.resultTextForTest.hasPrefix(completed) && Speaker.saidForTest == [completed],
               "audited completion appears and exactly matches the one spoken summary")
+        let note = BigNote.shared.words
+        check(note?.goal == "Modify only this synthetic page" && note?.title == Self.reportLabel("做完了 ✓") && note?.result == "Blue was applied." && note?.todo == "",
+              "big note after the audit: the task, done, the result, nothing left to do")
+        BigNote.shared.hide()
         g.showResultCard()
         g.showResultCard()
         check(Speaker.saidForTest == [completed], "post-completion redraws never speak again")
+        check(BigNote.shared.words == nil, "closing the big note keeps it closed when the card is redrawn")
         if let path { LongTaskTest.render(g.panel, to: path) }
 
         fixture(voice: true)
@@ -14439,6 +14526,40 @@ extension ScreenGuide {
         let partial = Self.taskReport(.partial, "The document was not saved.").text
         check(auditedPartial && g.panel.resultTextForTest.hasPrefix(partial) && Speaker.saidForTest == [partial]
               && g.panel.currentMessage.contains(String(localized: "操作记录（不等于已核实的改动）：")), "partial instead of success for an unverified click")
+        check(BigNote.shared.words?.title == Self.reportLabel("还没做完") && BigNote.shared.words?.result == "The document was not saved."
+              && BigNote.shared.words?.todo.isEmpty == false, "big note for a partial result: what is missing and what to do")
+        g.end()
+        check(BigNote.shared.words == nil, "closing the panel closes the big note")
+
+        // 做到一半停下来等你：写出要你做什么；接着做就收起
+        fixture(voice: false)
+        g.doneSays = ["Filled the form"]
+        g.askUser(GuideStep(say: "Send it to Anna or to Ben?", target: nil, done: false, options: ["Anna", "Ben"]), number: 2)
+        check(BigNote.shared.words?.title == Self.reportLabel("要你回答") && BigNote.shared.words?.result == "Filled the form" && BigNote.shared.words?.todo == "Send it to Anna or to Ben?", "big note when it needs an answer")
+        g.answerQuestion("Anna")
+        g.task?.cancel()
+        check(await wait { BigNote.shared.words == nil }, "going on closes the big note")
+        fixture(voice: false)
+        g.askUser(GuideStep(say: "Which one?", target: nil, done: false, options: ["A", "B"]), number: 1)
+        check(BigNote.shared.words == nil, "no big note before it has done anything")
+        fixture(voice: false)
+        g.doneSays = ["Filled the form"]
+        g.askUser(GuideStep(say: "Which one?", target: nil, done: false, options: ["A", "B"]), number: 2)
+        g.panel.collapse()
+        BigNote.shared.open()
+        check(BigNote.shared.words == nil && !g.panel.collapsed && g.active, "clicking the big note opens the task again")
+        // 只是回答一句、只指给你看：不出大字
+        fixture(voice: false)
+        g.result("It is 12 degrees.")
+        check(BigNote.shared.words == nil, "no big note for a plain answer")
+        fixture(voice: false)
+        BigNote.onForTest = false
+        g.doneSays = ["Set blue"]
+        g.record = TaskRecord()
+        GuideScorer.fakeForTest = .some(TaskScore(score: 96, reason: "", missing: ""))
+        g.result("Blue was applied.")
+        check(await wait { !g.checkingScore } && BigNote.shared.words == nil, "switched off in Settings: no big note")
+        BigNote.onForTest = true
 
         fixture(voice: true)
         g.doneSays = ["Pending audit"]

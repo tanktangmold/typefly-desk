@@ -36,11 +36,14 @@ enum Asked {
 
     private static let notBefore = ["不", "别", "別", "勿", "无需", "無需", "don't", "dont", "do not", "not ", "never", "without", "no "]
     private static let notAfter = ["しない", "せず", "ないで", "しなく"]
+    /// 「别忘了发给他」是要发
+    private static let reminders = ["别忘了", "別忘了", "别忘", "別忘", "不要忘", "忘れず", "don't forget", "dont forget", "do not forget", "never forget"]
+    private static let stops: Set<Character> = ["，", "。", "、", "；", "！", "？", ",", ".", ";", "!", "?", "\n"]
     private static let asPlace = ["的按钮", "按钮在哪", "のやり方"]
 
     /// 这句话里明明白白要的（yes），和明明白白不要的（no：「不要发送」「别删」）。同一类里有一处不要，就整类不许
     static func read(_ text: String) -> (yes: [Group], no: [Group]) {
-        let t = text.lowercased()
+        let t = reminders.reduce(text.lowercased().replacingOccurrences(of: "’", with: "'")) { $0.replacingOccurrences(of: $1, with: "") }
         // 只是问怎么做、没叫它做：不算要了
         let howTo = ["怎么", "如何", "怎樣", "怎样", "どうやって", "方法", "how to", "how do"].contains { t.contains($0) }
         let please = ["帮我", "幫我", "替我", "して", "please"].contains { t.contains($0) }
@@ -56,7 +59,9 @@ enum Asked {
                         let a = r.upperBound < t.endIndex ? t[r.upperBound] : " "
                         if b.isASCII && b.isLetter || a.isASCII && a.isLetter { continue }
                     }
-                    let before = t[..<r.lowerBound].suffix(12), near = before.suffix(5), after = t[r.upperBound...].prefix(6)
+                    // 只看同一句里、紧挨着的：「不好意思，发给他」不是不要发
+                    let before = t[..<r.lowerBound].suffix(14).split(omittingEmptySubsequences: false, whereSeparator: stops.contains).last ?? "",
+                        near = before.suffix(5), after = t[r.upperBound...].prefix(6)
                     if notBefore.contains(where: { ($0.allSatisfy(\.isASCII) ? before : near).contains($0) }) || notAfter.contains(where: { after.contains($0) }) {
                         refuses = true
                     } else if !asPlace.contains(where: { after.contains($0) }) {
@@ -126,11 +131,12 @@ enum Asked {
 
     /// quote：AI 说的（nil 没说；"no" 不会发；别的是它抄的你的话）。looks：样子像在发。typed：这个任务里打进框里的字
     static func sending(_ quote: String?, looks: Bool, said: [String], typed: [String], askedBefore: Bool) -> ScreenGuide.Sending {
-        let mine = said.map(read), refused = mine.contains { $0.no.contains { $0.name.hasPrefix("send") } }
+        // 前后说的不一样，听后说的：先说「先别发」，后来说「发给他吧」，就是要发
+        func about(_ g: [Group]) -> Bool { g.contains { $0.name.hasPrefix("send") } }
+        let refused = said.map(read).last { about($0.yes) || about($0.no) }.map { about($0.no) } ?? false
         guard let quote, quote.lowercased() != "no" else {
             if !looks { return .fine }
             if refused { return .yours }
-            if mine.contains(where: { $0.yes.contains { $0.name.hasPrefix("send") } }) { return .fine }
             if !askedBefore { return .askedAgain }
             return quote == nil ? .yours : .fine
         }

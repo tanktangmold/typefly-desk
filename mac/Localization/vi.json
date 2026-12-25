@@ -886,5 +886,17 @@
  "现在没在听。要说话就双击 Control 或点麦克风，也可以直接打字。": "Hiện chưa nghe. Muốn nói thì nhấn Control hai lần hoặc bấm vào micrô, hoặc cứ gõ chữ.",
  "我听到「%@」。要我做什么？": "Tôi nghe được “%@”. Bạn muốn tôi làm gì?",
  "把这句话打进框里": "Gõ câu này vào ô",
- "不用了": "Không cần đâu"
+ "不用了": "Không cần đâu",
+ "做完后在屏幕上用大字提醒": "Hiện chữ lớn trên màn hình khi làm xong",
+ "看一眼结果；没做完的，直接告诉小飞接着做。": "Xem lại kết quả. Nếu còn thiếu, cứ bảo Typefly làm tiếp.",
+ "结果": "Kết quả",
+ "要你做的": "Việc bạn cần làm",
+ "要你动手": "Đến lượt bạn",
+ "要你回答": "Có câu hỏi cho bạn",
+ "停下来了": "Đã dừng",
+ "在提问框里点「继续做」，或者换个说法告诉小飞。": "Bấm “Làm tiếp” trong khung Typefly, hoặc nói theo cách khác.",
+ "弹出透明底的大字：要做的事、结果、还要你做什么。点一下就去处理那件事。": "Một khung trong suốt hiện chữ lớn: việc cần làm, kết quả và phần bạn còn phải làm. Bấm vào để mở việc đó.",
+ "点一下去处理": "Bấm để mở việc này",
+ "字写好了，还没有发出去。": "Đã viết xong nhưng chưa gửi.",
+ "已经做好的": "Đã làm xong"
 }

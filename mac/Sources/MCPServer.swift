@@ -303,6 +303,7 @@ struct MCPOut {
             guard let w = window(a) else { return noWindow(a) }
             return MCPOut(text: await read(w, controlsOnly: a["controls_only"] as? Bool ?? false))
         case "click", "toggle", "set_text", "choose", "press_key", "type_text", "scroll", "react", "wait":
+            BigNote.shared.hide()   // 要点的东西可能就在大字下面
             return await act(name, a)
         case "open": return await open(a["target"] as? String ?? "")
         case "menu": return await menu(a)

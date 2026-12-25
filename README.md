@@ -66,6 +66,7 @@ Typefly Desk is an independent project and is not affiliated with OpenAI, Freefa
 
 - **Hands-free (Mac).** Say "Hey Typefly" (Chinese: 呼叫小飞) and the task in one breath. No key, no Return. Interrupt any time: "stop", "no, the other one".
 - **Quiet by default (Mac).** During a task there is no step-by-step narration. If you asked by voice and voice replies are enabled, it reads the result summary once. You can see the same summary, with details underneath, in a black result card. A necessary clarification or a visible safety confirmation can still interrupt a run.
+- **A large note when it's done (Mac).** When a task ends or needs you, large white text pops up on a see-through dark panel: the task, the result, and what is left for you to do. Click it to go straight to that window. It stays while something is waiting for you, and fades by itself when nothing is. Turn it off in Settings → General.
 - **Spoken results on Windows are optional.** In Settings → Voice, enable reading results for tasks you start by voice. One local Windows voice reads only the same status shown on the black result card; details remain on screen. Typed tasks are silent. This does not enable continuous microphone or screen streaming.
 - **You see where it clicks.** A small flying cursor and a ripple show each action. Your own mouse pointer stays yours.
 - **Long tasks: read first, then act.** Give it a file, an announcement or a web page to follow: it reads everything, splits it into a checklist (where, what, done when), then does one item at a time. It moves back and forth between pages, carries a copied number from one step into a later form, uploads files, and can resume where it stopped.
@@ -116,12 +117,13 @@ The `--mcp` command only relays to the running Typefly Desk, so macOS permission
 | | macOS | Windows |
 |---|---|---|
 | Latest download | 0.19.26 | 0.10.0 (0.11.0 RC1 as an unsigned preview) |
-| This source | 0.19.26 | 0.10.0 |
+| This source | 0.19.27 | 0.10.0 |
 | Lets Claude / ChatGPT / Gemini work the computer (MCP) | ✓ | ✓ |
 | Long tasks: read first, checklist, item by item, resume | ✓ | ✓ |
 | Ask by voice (on-device recognition) | ✓ | ✓ |
 | Do it for me / show me where / skills / history | ✓ | ✓ |
 | Wake word, spoken answers, drawing on the screen | ✓ | not yet |
+| Large note on the screen when a task ends or needs you | ✓ | not yet |
 | Interface language | 12 languages (English, Simplified and Traditional Chinese, Japanese, Korean, Vietnamese, Thai, Spanish, French, German, Russian, Portuguese); follows your Mac | the same 12, switchable in Settings |
 
 Needs macOS 26.4 or later on Apple silicon, or Windows 11 x64. This is early software: it can misread a screen. Watch it on anything important.

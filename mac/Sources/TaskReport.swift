@@ -7,6 +7,8 @@ struct TaskReport {
 
     let outcome: Outcome
     let text: String
+    /// 去掉「做完了。」这几个字以后剩下的（大字里单独写一行）
+    var detail = ""
 
     static func afterCheck(_ proposed: Outcome, score: Int?, missing: String) -> Outcome {
         guard proposed == .complete else { return proposed }

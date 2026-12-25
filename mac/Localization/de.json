@@ -886,5 +886,17 @@
  "现在没在听。要说话就双击 Control 或点麦克风，也可以直接打字。": "Typefly hört gerade nicht zu. Zum Sprechen zweimal Control drücken oder auf das Mikrofon klicken. Tippen geht auch.",
  "我听到「%@」。要我做什么？": "Ich habe „%@“ gehört. Was soll ich tun?",
  "把这句话打进框里": "Diesen Satz ins Feld eintragen",
- "不用了": "Nichts tun"
+ "不用了": "Nichts tun",
+ "做完后在屏幕上用大字提醒": "Nach Abschluss groß auf dem Bildschirm anzeigen",
+ "看一眼结果；没做完的，直接告诉小飞接着做。": "Sieh dir das Ergebnis an. Fehlt etwas, sag Typefly einfach, dass es weitermachen soll.",
+ "结果": "Ergebnis",
+ "要你做的": "Was du tun musst",
+ "要你动手": "Jetzt bist du dran",
+ "要你回答": "Eine Frage an dich",
+ "停下来了": "Angehalten",
+ "在提问框里点「继续做」，或者换个说法告诉小飞。": "Klicke im Typefly-Fenster auf „Weitermachen“ oder sag Typefly, wie es anders gehen soll.",
+ "弹出透明底的大字：要做的事、结果、还要你做什么。点一下就去处理那件事。": "Ein durchsichtiger Hinweis in großer Schrift zeigt die Aufgabe, das Ergebnis und was du noch tun musst. Ein Klick öffnet die Aufgabe.",
+ "点一下去处理": "Klicken, um die Aufgabe zu öffnen",
+ "字写好了，还没有发出去。": "Der Text steht da, ist aber noch nicht gesendet.",
+ "已经做好的": "Bisher erledigt"
 }
